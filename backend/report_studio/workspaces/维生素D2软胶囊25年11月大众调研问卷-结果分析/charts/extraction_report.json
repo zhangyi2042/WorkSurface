@@ -1,0 +1,301 @@
+{
+  "source_file": "20260715153431_维生素D2软胶囊25年11月大众调研问卷-结果分析.pdf",
+  "total_charts_extracted": 23,
+  "output_directory": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts",
+  "style": "white_background_black_text",
+  "method": "chart_table_detection_v10.2_with_table_line_protection",
+  "charts": [
+    {
+      "filename": "chart_001_您的年龄段.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_001_您的年龄段.jpg",
+      "title": "您的年龄段",
+      "raw_title": "：您的年龄段：（单选题）",
+      "aliases": [
+        "您的年龄段",
+        "年龄段",
+        "：您的年龄段：（单选题）"
+      ],
+      "page_num": 1,
+      "image_size": "1118x1104"
+    },
+    {
+      "filename": "chart_002_您的性别.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_002_您的性别.jpg",
+      "title": "您的性别",
+      "raw_title": "：您的性别：（单选题）",
+      "aliases": [
+        "您的性别",
+        "性别",
+        "：您的性别：（单选题）"
+      ],
+      "page_num": 2,
+      "image_size": "1070x953"
+    },
+    {
+      "filename": "chart_003_您目前的健康状况.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_003_您目前的健康状况.jpg",
+      "title": "您目前的健康状况",
+      "raw_title": "：您目前的健康状况：（单选题）",
+      "aliases": [
+        "健康状况",
+        "：您目前的健康状况：（单选题）",
+        "您目前的健康状况"
+      ],
+      "page_num": 3,
+      "image_size": "1145x1316"
+    },
+    {
+      "filename": "chart_004_您是否听说过维生素 软胶囊？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_004_您是否听说过维生素 软胶囊？.jpg",
+      "title": "您是否听说过维生素 软胶囊？",
+      "raw_title": "：您是否听说过维生素 软胶囊？（单选题）",
+      "aliases": [
+        "您是否听说过维生素 软胶囊？",
+        "您是否听说过维生素 软胶囊",
+        "：您是否听说过维生素 软胶囊？（单选题）",
+        "听说过维生素 软胶囊？"
+      ],
+      "page_num": 4,
+      "image_size": "1135x1104"
+    },
+    {
+      "filename": "chart_005_您认为维生素 的主要来源是.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_005_您认为维生素 的主要来源是.jpg",
+      "title": "您认为维生素 的主要来源是",
+      "raw_title": "：您认为维生素 的主要来源是：（单选题）",
+      "aliases": [
+        "：您认为维生素 的主要来源是：（单选题）",
+        "您认为维生素 的主要来源是"
+      ],
+      "page_num": 5,
+      "image_size": "1135x1196"
+    },
+    {
+      "filename": "chart_006_您认为维生素 最核心的生理作用是.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_006_您认为维生素 最核心的生理作用是.jpg",
+      "title": "您认为维生素 最核心的生理作用是",
+      "raw_title": "：您认为维生素 最核心的生理作用是：（单选题）",
+      "aliases": [
+        "：您认为维生素 最核心的生理作用是：（单选题）",
+        "您认为维生素 最核心的生理作用是"
+      ],
+      "page_num": 6,
+      "image_size": "1122x1164"
+    },
+    {
+      "filename": "chart_007_您是否知道评价体内维生素 水平的临床标准是.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_007_您是否知道评价体内维生素 水平的临床标准是.jpg",
+      "title": "您是否知道评价体内维生素 水平的临床标准是",
+      "raw_title": "：您是否知道评价体内维生素 水平的临床标准是：（单选题）",
+      "aliases": [
+        "：您是否知道评价体内维生素 水平的临床标准是：（单选题）",
+        "您是否知道评价体内维生素 水平的临床标准是",
+        "知道评价体内维生素 水平的临床标准是"
+      ],
+      "page_num": 7,
+      "image_size": "1135x1164"
+    },
+    {
+      "filename": "chart_008_您是否了解维生素 与维生素 的主要差异是.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_008_您是否了解维生素 与维生素 的主要差异是.jpg",
+      "title": "您是否了解维生素 与维生素 的主要差异是",
+      "raw_title": "：您是否了解维生素 与维生素 的主要差异是：（单选题）",
+      "aliases": [
+        "了解维生素 与维生素 的主要差异是",
+        "：您是否了解维生素 与维生素 的主要差异是：（单选题）",
+        "您是否了解维生素 与维生素 的主要差异是"
+      ],
+      "page_num": 8,
+      "image_size": "1134x1164"
+    },
+    {
+      "filename": "chart_009_您觉得维生素 软胶囊在我国属于.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_009_您觉得维生素 软胶囊在我国属于.jpg",
+      "title": "您觉得维生素 软胶囊在我国属于",
+      "raw_title": "：您觉得维生素 软胶囊在我国属于：（单选题）",
+      "aliases": [
+        "：您觉得维生素 软胶囊在我国属于：（单选题）",
+        "您觉得维生素 软胶囊在我国属于"
+      ],
+      "page_num": 9,
+      "image_size": "1070x1196"
+    },
+    {
+      "filename": "chart_010_以下哪类人群更适合优先选择维生素.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_010_以下哪类人群更适合优先选择维生素.jpg",
+      "title": "以下哪类人群更适合优先选择维生素",
+      "raw_title": "：以下哪类人群更适合优先选择维生素 ：（单选题）",
+      "aliases": [
+        "：以下哪类人群更适合优先选择维生素 ：（单选题）",
+        "以下哪类人群更适合优先选择维生素"
+      ],
+      "page_num": 10,
+      "image_size": "1137x1256"
+    },
+    {
+      "filename": "chart_011_您过去是否服用过维生素 软胶囊？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_011_您过去是否服用过维生素 软胶囊？.jpg",
+      "title": "您过去是否服用过维生素 软胶囊？",
+      "raw_title": "：您过去是否服用过维生素 软胶囊？（单选题）",
+      "aliases": [
+        "您过去是否服用过维生素 软胶囊？",
+        "：您过去是否服用过维生素 软胶囊？（单选题）",
+        "您过去是否服用过维生素 软胶囊"
+      ],
+      "page_num": 11,
+      "image_size": "1121x1104"
+    },
+    {
+      "filename": "chart_012_您是否担心补充维生素 会出现过量或不安全问题？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_012_您是否担心补充维生素 会出现过量或不安全问题？.jpg",
+      "title": "您是否担心补充维生素 会出现过量或不安全问题？",
+      "raw_title": "：您是否担心补充维生素 会出现过量或不安全问题？（单选题）",
+      "aliases": [
+        "担心补充维生素 会出现过量或不安全问题？",
+        "您是否担心补充维生素 会出现过量或不安全问题？",
+        "：您是否担心补充维生素 会出现过量或不安全问题？（单选题）",
+        "您是否担心补充维生素 会出现过量或不安全问题"
+      ],
+      "page_num": 12,
+      "image_size": "1135x1104"
+    },
+    {
+      "filename": "chart_013_求？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_013_求？.jpg",
+      "title": "求？",
+      "raw_title": "求？（单选题）",
+      "aliases": [
+        "求",
+        "求？（单选题）",
+        "求？"
+      ],
+      "page_num": 13,
+      "image_size": "1138x1149"
+    },
+    {
+      "filename": "chart_014_您是否能清楚区分药品型维生素 与普通保健品型维生素 ？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_014_您是否能清楚区分药品型维生素 与普通保健品型维生素 ？.jpg",
+      "title": "您是否能清楚区分药品型维生素 与普通保健品型维生素 ？",
+      "raw_title": "：您是否能清楚区分药品型维生素 与普通保健品型维生素 ？（单选题）",
+      "aliases": [
+        "能清楚区分药品型维生素 与普通保健品型维生素 ？",
+        "您是否能清楚区分药品型维生素 与普通保健品型维生素 ？",
+        "：您是否能清楚区分药品型维生素 与普通保健品型维生素 ？（单选题）",
+        "您是否能清楚区分药品型维生素 与普通保健品型维生素"
+      ],
+      "page_num": 14,
+      "image_size": "1118x1104"
+    },
+    {
+      "filename": "chart_015_囊？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_015_囊？.jpg",
+      "title": "囊？",
+      "raw_title": "囊？（单选题）",
+      "aliases": [
+        "囊？",
+        "囊？（单选题）",
+        "囊"
+      ],
+      "page_num": 15,
+      "image_size": "1132x1149"
+    },
+    {
+      "filename": "chart_016_（单选题）.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_016_（单选题）.jpg",
+      "title": "（单选题）",
+      "raw_title": "（单选题）",
+      "aliases": [
+        "（单选题）"
+      ],
+      "page_num": 16,
+      "image_size": "1131x1269"
+    },
+    {
+      "filename": "chart_017_当您选购维生素 软胶囊时，最看重的因素是.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_017_当您选购维生素 软胶囊时，最看重的因素是.jpg",
+      "title": "当您选购维生素 软胶囊时，最看重的因素是",
+      "raw_title": "：当您选购维生素 软胶囊时，最看重的因素是：（单选题）",
+      "aliases": [
+        "：当您选购维生素 软胶囊时，最看重的因素是：（单选题）",
+        "当您选购维生素 软胶囊时，最看重的因素是"
+      ],
+      "page_num": 17,
+      "image_size": "1144x1316"
+    },
+    {
+      "filename": "chart_018_您对维生素 类产品安全性的整体信任度.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_018_您对维生素 类产品安全性的整体信任度.jpg",
+      "title": "您对维生素 类产品安全性的整体信任度",
+      "raw_title": "：您对维生素 类产品安全性的整体信任度：（单选题）",
+      "aliases": [
+        "：您对维生素 类产品安全性的整体信任度：（单选题）",
+        "维生素 类产品安全性的整体信任度",
+        "您对维生素 类产品安全性的整体信任度"
+      ],
+      "page_num": 18,
+      "image_size": "1119x1164"
+    },
+    {
+      "filename": "chart_019_您更倾向于通过哪些渠道获取维生素 的相关信息.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_019_您更倾向于通过哪些渠道获取维生素 的相关信息.jpg",
+      "title": "您更倾向于通过哪些渠道获取维生素 的相关信息",
+      "raw_title": "：您更倾向于通过哪些渠道获取维生素 的相关信息 （单选题）",
+      "aliases": [
+        "您更倾向于通过哪些渠道获取维生素 的相关信息",
+        "：您更倾向于通过哪些渠道获取维生素 的相关信息 （单选题）"
+      ],
+      "page_num": 19,
+      "image_size": "1136x1347"
+    },
+    {
+      "filename": "chart_020_关于维生素 软胶囊，您最希望了解哪类信息.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_020_关于维生素 软胶囊，您最希望了解哪类信息.jpg",
+      "title": "关于维生素 软胶囊，您最希望了解哪类信息",
+      "raw_title": "：关于维生素 软胶囊，您最希望了解哪类信息：（单选题）",
+      "aliases": [
+        "：关于维生素 软胶囊，您最希望了解哪类信息：（单选题）",
+        "关于维生素 软胶囊，您最希望了解哪类信息"
+      ],
+      "page_num": 20,
+      "image_size": "1123x1347"
+    },
+    {
+      "filename": "chart_021_您是否为家人（如父母、子女）购买过维生素 类产品？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_021_您是否为家人（如父母、子女）购买过维生素 类产品？.jpg",
+      "title": "您是否为家人（如父母、子女）购买过维生素 类产品？",
+      "raw_title": "：您是否为家人（如父母、子女）购买过维生素 类产品？（单选题）",
+      "aliases": [
+        "您是否为家人（如父母、子女）购买过维生素 类产品？",
+        "为家人（如父母、子女）购买过维生素 类产品？",
+        "您是否为家人（如父母、子女）购买过维生素 类产品",
+        "：您是否为家人（如父母、子女）购买过维生素 类产品？（单选题）"
+      ],
+      "page_num": 21,
+      "image_size": "1131x1104"
+    },
+    {
+      "filename": "chart_022_如果推出维生素 软胶囊的新产品，以下哪些改进点最能吸引您购买（单选.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_022_如果推出维生素 软胶囊的新产品，以下哪些改进点最能吸引您购买（单选.jpg",
+      "title": "如果推出维生素 软胶囊的新产品，以下哪些改进点最能吸引您购买（单选",
+      "raw_title": "：如果推出维生素 软胶囊的新产品，以下哪些改进点最能吸引您购买（单选",
+      "aliases": [
+        "：如果推出维生素 软胶囊的新产品，以下哪些改进点最能吸引您购买（单选",
+        "如果推出维生素 软胶囊的新产品，以下哪些改进点最能吸引您购买（单选"
+      ],
+      "page_num": 22,
+      "image_size": "1138x1386"
+    },
+    {
+      "filename": "chart_023_您购买维生素 类产品时，最倾向的购买渠道是.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\维生素D2软胶囊25年11月大众调研问卷-结果分析\\charts\\chart_023_您购买维生素 类产品时，最倾向的购买渠道是.jpg",
+      "title": "您购买维生素 类产品时，最倾向的购买渠道是",
+      "raw_title": "：您购买维生素 类产品时，最倾向的购买渠道是：（单选题）",
+      "aliases": [
+        "：您购买维生素 类产品时，最倾向的购买渠道是：（单选题）",
+        "您购买维生素 类产品时，最倾向的购买渠道是"
+      ],
+      "page_num": 23,
+      "image_size": "1128x1196"
+    }
+  ]
+}

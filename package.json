@@ -1,0 +1,125 @@
+{
+  "name": "WorkSurface",
+  "version": "0.1.9",
+  "main": "electron/main.js",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "build:web:release": "node scripts/build-web-release.js",
+    "start": "next start",
+    "lint": "next lint",
+    "backend": "cd backend && python main.py",
+    "build:backend": "powershell -ExecutionPolicy Bypass -File scripts/build-backend.ps1",
+    "prepare:electron-cache": "node scripts/prepare-electron-cache.js",
+    "clean:release-artifacts": "node scripts/clean-release-artifacts.js",
+    "prepare:libreoffice-installer": "node scripts/prepare-libreoffice-installer.js",
+    "verify:windows-build-prerequisites": "node scripts/verify-windows-build-prerequisites.js",
+    "verify:libreoffice-installer": "node scripts/verify-libreoffice-installer.js",
+    "verify:release-manifest": "node scripts/verify-release-manifest.js",
+    "backend:install": "cd backend && pip install -r requirements.txt",
+    "dev:all": "concurrently -k \"cross-env BROWSER=none npm run dev\" \"npm run backend\" \"wait-on http://localhost:3000 && wait-on http://localhost:728\"",
+    "electron:dev": "concurrently -k \"cross-env BROWSER=none npm run dev\" \"wait-on http://localhost:3000 && electron .\"",
+    "electron:build": "npm run verify:windows-build-prerequisites && npm run prepare:electron-cache && npm run prepare:libreoffice-installer && npm run verify:libreoffice-installer && npm run verify:release-manifest && npm run clean:release-artifacts && npm run build:web:release && npm run build:backend && node scripts/build-electron-installer.js",
+    "electron:pack": "npm run verify:windows-build-prerequisites && npm run prepare:electron-cache && npm run prepare:libreoffice-installer && npm run verify:libreoffice-installer && npm run verify:release-manifest && npm run clean:release-artifacts && npm run build:web:release && npm run build:backend && electron-builder --dir --config.directories.output=release-stage"
+  },
+  "build": {
+    "appId": "com.worksurface.app",
+    "productName": "WorkSurface",
+    "asar": true,
+    "electronDist": "build/electron-dist",
+    "directories": {
+      "buildResources": "build",
+      "output": "release"
+    },
+    "files": [
+      "electron/**/*",
+      "out/**/*",
+      "public/**/*",
+      "package.json",
+      "release-manifest.json"
+    ],
+    "extraResources": [
+      {
+        "from": "dist/WorkSurfaceBackend",
+        "to": "backend",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "backend/media_workflows",
+        "to": "backend-resources/media_workflows",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "backend/report_studio/chapter_templates.json",
+        "to": "backend-resources/report_studio/chapter_templates.json"
+      },
+      {
+        "from": "backend/report_studio/galleries",
+        "to": "backend-resources/report_studio/galleries",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "build/dependencies",
+        "to": "dependencies",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "WorkSurface",
+      "include": "build/installer.nsh",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico"
+    }
+  },
+  "dependencies": {
+    "html-to-image": "^1.11.13",
+    "lucide-react": "^0.469.0",
+    "markdown-it": "^14.3.0",
+    "markdown-it-footnote": "^4.0.0",
+    "markdown-it-task-lists": "^2.1.1",
+    "mermaid": "^11.16.0",
+    "next": "^14.2.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/react": "^18",
+    "@types/react-dom": "^18",
+    "autoprefixer": "^10.0.1",
+    "concurrently": "^10.0.3",
+    "cross-env": "^10.1.0",
+    "electron": "^25.9.8",
+    "electron-builder": "^24.13.3",
+    "postcss": "^8",
+    "tailwindcss": "^3.4.1",
+    "typescript": "^5",
+    "wait-on": "^9.0.10"
+  }
+}

@@ -1,0 +1,352 @@
+{
+  "source_file": "20260722120322_吸入用布地奈德混悬液使用情况调研问卷-报告.pdf",
+  "total_charts_extracted": 25,
+  "output_directory": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts",
+  "style": "white_background_black_text",
+  "method": "chart_table_detection_v10.2_with_table_line_protection",
+  "charts": [
+    {
+      "filename": "chart_001_您使用吸入用布地奈德混悬液的时长是？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_001_您使用吸入用布地奈德混悬液的时长是？.jpg",
+      "title": "您使用吸入用布地奈德混悬液的时长是？",
+      "raw_title": "：您使用吸入用布地奈德混悬液的时长是？（单选题）",
+      "aliases": [
+        "您使用吸入用布地奈德混悬液的时长是",
+        "：您使用吸入用布地奈德混悬液的时长是？（单选题）",
+        "您使用吸入用布地奈德混悬液的时长",
+        "您使用吸入用布地奈德混悬液的时长是？"
+      ],
+      "page_num": 1,
+      "image_size": "1145x1067"
+    },
+    {
+      "filename": "chart_002_您获取吸入用布地奈德混悬液的主要渠道是？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_002_您获取吸入用布地奈德混悬液的主要渠道是？.jpg",
+      "title": "您获取吸入用布地奈德混悬液的主要渠道是？",
+      "raw_title": "：您获取吸入用布地奈德混悬液的主要渠道是？（单选题）",
+      "aliases": [
+        "：您获取吸入用布地奈德混悬液的主要渠道是？（单选题）",
+        "您获取吸入用布地奈德混悬液的主要渠道是？",
+        "您获取吸入用布地奈德混悬液的主要渠道",
+        "您获取吸入用布地奈德混悬液的主要渠道是"
+      ],
+      "page_num": 2,
+      "image_size": "1145x1127"
+    },
+    {
+      "filename": "chart_003_您使用该药物前，是否仔细阅读过药品说明书？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_003_您使用该药物前，是否仔细阅读过药品说明书？.jpg",
+      "title": "您使用该药物前，是否仔细阅读过药品说明书？",
+      "raw_title": "：您使用该药物前，是否仔细阅读过药品说明书？（单选题）",
+      "aliases": [
+        "您使用该药物前，是否仔细阅读过药品说明书",
+        "您使用该药物前，是否仔细阅读过药品说明书？",
+        "：您使用该药物前，是否仔细阅读过药品说明书？（单选题）"
+      ],
+      "page_num": 3,
+      "image_size": "1145x1067"
+    },
+    {
+      "filename": "chart_004_您使用该药物的操作方式是否遵循医师指导？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_004_您使用该药物的操作方式是否遵循医师指导？.jpg",
+      "title": "您使用该药物的操作方式是否遵循医师指导？",
+      "raw_title": "：您使用该药物的操作方式是否遵循医师指导？（单选题）",
+      "aliases": [
+        "您使用该药物的操作方式是否遵循医师指导？",
+        "：您使用该药物的操作方式是否遵循医师指导？（单选题）",
+        "您使用该药物的操作方式是否遵循医师指导"
+      ],
+      "page_num": 4,
+      "image_size": "1145x1067"
+    },
+    {
+      "filename": "chart_005_您通常每次使用吸入用布地奈德混悬液的剂量是？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_005_您通常每次使用吸入用布地奈德混悬液的剂量是？.jpg",
+      "title": "您通常每次使用吸入用布地奈德混悬液的剂量是？",
+      "raw_title": "：您通常每次使用吸入用布地奈德混悬液的剂量是？（单选题）",
+      "aliases": [
+        "您通常每次使用吸入用布地奈德混悬液的剂量",
+        "：您通常每次使用吸入用布地奈德混悬液的剂量是？（单选题）",
+        "您通常每次使用吸入用布地奈德混悬液的剂量是",
+        "您通常每次使用吸入用布地奈德混悬液的剂量是？"
+      ],
+      "page_num": 5,
+      "image_size": "1145x1058"
+    },
+    {
+      "filename": "chart_006_您每日使用该药物的频次是？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_006_您每日使用该药物的频次是？.jpg",
+      "title": "您每日使用该药物的频次是？",
+      "raw_title": "：您每日使用该药物的频次是？（单选题）",
+      "aliases": [
+        "您每日使用该药物的频次是？",
+        "您每日使用该药物的频次是",
+        "您每日使用该药物的频次",
+        "：您每日使用该药物的频次是？（单选题）"
+      ],
+      "page_num": 6,
+      "image_size": "1145x1067"
+    },
+    {
+      "filename": "chart_007_使用该药物后，您感觉目标病症的缓解效果如何？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_007_使用该药物后，您感觉目标病症的缓解效果如何？.jpg",
+      "title": "使用该药物后，您感觉目标病症的缓解效果如何？",
+      "raw_title": "：使用该药物后，您感觉目标病症的缓解效果如何？（单选题）",
+      "aliases": [
+        "使用该药物后，您感觉目标病症的缓解效果如何",
+        "使用该药物后，您感觉目标病症的缓解效果如何？",
+        "：使用该药物后，您感觉目标病症的缓解效果如何？（单选题）"
+      ],
+      "page_num": 7,
+      "image_size": "1145x1098"
+    },
+    {
+      "filename": "chart_008_您在使用该药物过程中，是否出现过声音嘶哑的情况？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_008_您在使用该药物过程中，是否出现过声音嘶哑的情况？.jpg",
+      "title": "您在使用该药物过程中，是否出现过声音嘶哑的情况？",
+      "raw_title": "：您在使用该药物过程中，是否出现过声音嘶哑的情况？（单选题）",
+      "aliases": [
+        "您在使用该药物过程中，是否出现过声音嘶哑的情况？",
+        "使用该药物过程中，是否出现过声音嘶哑的情况？",
+        "：您在使用该药物过程中，是否出现过声音嘶哑的情况？（单选题）",
+        "您在使用该药物过程中，是否出现过声音嘶哑的情况"
+      ],
+      "page_num": 8,
+      "image_size": "1145x1067"
+    },
+    {
+      "filename": "chart_009_使用该药物后，您是否有漱口的习惯？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_009_使用该药物后，您是否有漱口的习惯？.jpg",
+      "title": "使用该药物后，您是否有漱口的习惯？",
+      "raw_title": "：使用该药物后，您是否有漱口的习惯？（单选题）",
+      "aliases": [
+        "使用该药物后，您是否有漱口的习惯？",
+        "使用该药物后，您是否有漱口的习惯",
+        "：使用该药物后，您是否有漱口的习惯？（单选题）"
+      ],
+      "page_num": 9,
+      "image_size": "1145x1067"
+    },
+    {
+      "filename": "chart_010_您对吸入用布地奈德混悬液的用法用量说明理解程度是？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_010_您对吸入用布地奈德混悬液的用法用量说明理解程度是？.jpg",
+      "title": "您对吸入用布地奈德混悬液的用法用量说明理解程度是？",
+      "raw_title": "：您对吸入用布地奈德混悬液的用法用量说明理解程度是？（单选题）",
+      "aliases": [
+        "吸入用布地奈德混悬液的用法用量说明理解程度是？",
+        "您对吸入用布地奈德混悬液的用法用量说明理解程度是",
+        "您对吸入用布地奈德混悬液的用法用量说明理解程度是？",
+        "您对吸入用布地奈德混悬液的用法用量说明理解程度",
+        "：您对吸入用布地奈德混悬液的用法用量说明理解程度是？（单选题）"
+      ],
+      "page_num": 10,
+      "image_size": "1145x1098"
+    },
+    {
+      "filename": "chart_011_您是否曾因忘记使用该药物而影响治疗效果？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_011_您是否曾因忘记使用该药物而影响治疗效果？.jpg",
+      "title": "您是否曾因忘记使用该药物而影响治疗效果？",
+      "raw_title": "：您是否曾因忘记使用该药物而影响治疗效果？（单选题）",
+      "aliases": [
+        "您是否曾因忘记使用该药物而影响治疗效果",
+        "：您是否曾因忘记使用该药物而影响治疗效果？（单选题）",
+        "您是否曾因忘记使用该药物而影响治疗效果？",
+        "曾因忘记使用该药物而影响治疗效果？"
+      ],
+      "page_num": 11,
+      "image_size": "1145x1067"
+    },
+    {
+      "filename": "chart_012_您认为该药物的治疗效果与您的预期相比如何？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_012_您认为该药物的治疗效果与您的预期相比如何？.jpg",
+      "title": "您认为该药物的治疗效果与您的预期相比如何？",
+      "raw_title": "：您认为该药物的治疗效果与您的预期相比如何？（单选题）",
+      "aliases": [
+        "您认为该药物的治疗效果与您的预期相比如何",
+        "您认为该药物的治疗效果与您的预期相比如何？",
+        "：您认为该药物的治疗效果与您的预期相比如何？（单选题）"
+      ],
+      "page_num": 12,
+      "image_size": "1145x1067"
+    },
+    {
+      "filename": "chart_013_您是否向医师反馈过使用该药物后的感受？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_013_您是否向医师反馈过使用该药物后的感受？.jpg",
+      "title": "您是否向医师反馈过使用该药物后的感受？",
+      "raw_title": "：您是否向医师反馈过使用该药物后的感受？（单选题）",
+      "aliases": [
+        "您是否向医师反馈过使用该药物后的感受？",
+        "向医师反馈过使用该药物后的感受？",
+        "：您是否向医师反馈过使用该药物后的感受？（单选题）",
+        "您是否向医师反馈过使用该药物后的感受"
+      ],
+      "page_num": 13,
+      "image_size": "1145x1067"
+    },
+    {
+      "filename": "chart_014_您对该药物的价格接受程度是？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_014_您对该药物的价格接受程度是？.jpg",
+      "title": "您对该药物的价格接受程度是？",
+      "raw_title": "：您对该药物的价格接受程度是？（单选题）",
+      "aliases": [
+        "您对该药物的价格接受程度是？",
+        "您对该药物的价格接受程度",
+        "您对该药物的价格接受程度是",
+        "：您对该药物的价格接受程度是？（单选题）",
+        "该药物的价格接受程度是？"
+      ],
+      "page_num": 14,
+      "image_size": "1145x1067"
+    },
+    {
+      "filename": "chart_015_您使用该药物时，是否遇到过药物储存相关的疑问？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_015_您使用该药物时，是否遇到过药物储存相关的疑问？.jpg",
+      "title": "您使用该药物时，是否遇到过药物储存相关的疑问？",
+      "raw_title": "：您使用该药物时，是否遇到过药物储存相关的疑问？（单选题）",
+      "aliases": [
+        "：您使用该药物时，是否遇到过药物储存相关的疑问？（单选题）",
+        "您使用该药物时，是否遇到过药物储存相关的疑问？",
+        "您使用该药物时，是否遇到过药物储存相关的疑问"
+      ],
+      "page_num": 15,
+      "image_size": "1145x1098"
+    },
+    {
+      "filename": "chart_016_使用该药物后，您是否出现过咳嗽加重的情况？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_016_使用该药物后，您是否出现过咳嗽加重的情况？.jpg",
+      "title": "使用该药物后，您是否出现过咳嗽加重的情况？",
+      "raw_title": "：使用该药物后，您是否出现过咳嗽加重的情况？（单选题）",
+      "aliases": [
+        "：使用该药物后，您是否出现过咳嗽加重的情况？（单选题）",
+        "使用该药物后，您是否出现过咳嗽加重的情况",
+        "使用该药物后，您是否出现过咳嗽加重的情况？"
+      ],
+      "page_num": 16,
+      "image_size": "1145x1067"
+    },
+    {
+      "filename": "chart_017_您是否了解该药物需要长期规律使用以维持疗效？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_017_您是否了解该药物需要长期规律使用以维持疗效？.jpg",
+      "title": "您是否了解该药物需要长期规律使用以维持疗效？",
+      "raw_title": "：您是否了解该药物需要长期规律使用以维持疗效？（单选题）",
+      "aliases": [
+        "了解该药物需要长期规律使用以维持疗效？",
+        "您是否了解该药物需要长期规律使用以维持疗效？",
+        "您是否了解该药物需要长期规律使用以维持疗效",
+        "：您是否了解该药物需要长期规律使用以维持疗效？（单选题）"
+      ],
+      "page_num": 17,
+      "image_size": "1145x1098"
+    },
+    {
+      "filename": "chart_018_您获取该药物使用指导的主要来源是？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_018_您获取该药物使用指导的主要来源是？.jpg",
+      "title": "您获取该药物使用指导的主要来源是？",
+      "raw_title": "：您获取该药物使用指导的主要来源是？（单选题）",
+      "aliases": [
+        "您获取该药物使用指导的主要来源",
+        "您获取该药物使用指导的主要来源是",
+        "您获取该药物使用指导的主要来源是？",
+        "：您获取该药物使用指导的主要来源是？（单选题）"
+      ],
+      "page_num": 18,
+      "image_size": "1145x1187"
+    },
+    {
+      "filename": "chart_019_您是否因该药物的不良反应而考虑过停药？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_019_您是否因该药物的不良反应而考虑过停药？.jpg",
+      "title": "您是否因该药物的不良反应而考虑过停药？",
+      "raw_title": "：您是否因该药物的不良反应而考虑过停药？（单选题）",
+      "aliases": [
+        "您是否因该药物的不良反应而考虑过停药",
+        "：您是否因该药物的不良反应而考虑过停药？（单选题）",
+        "因该药物的不良反应而考虑过停药？",
+        "您是否因该药物的不良反应而考虑过停药？"
+      ],
+      "page_num": 19,
+      "image_size": "1145x1067"
+    },
+    {
+      "filename": "chart_020_使用该药物期间，您的病情发作频率与用药前相比如何？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_020_使用该药物期间，您的病情发作频率与用药前相比如何？.jpg",
+      "title": "使用该药物期间，您的病情发作频率与用药前相比如何？",
+      "raw_title": "：使用该药物期间，您的病情发作频率与用药前相比如何？（单选题）",
+      "aliases": [
+        "使用该药物期间，您的病情发作频率与用药前相比如何？",
+        "使用该药物期间，您的病情发作频率与用药前相比如何",
+        "：使用该药物期间，您的病情发作频率与用药前相比如何？（单选题）"
+      ],
+      "page_num": 20,
+      "image_size": "1145x1067"
+    },
+    {
+      "filename": "chart_021_您是否知道该药物属于糖皮质激素类药物？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_021_您是否知道该药物属于糖皮质激素类药物？.jpg",
+      "title": "您是否知道该药物属于糖皮质激素类药物？",
+      "raw_title": "：您是否知道该药物属于糖皮质激素类药物？（单选题）",
+      "aliases": [
+        "您是否知道该药物属于糖皮质激素类药物",
+        "：您是否知道该药物属于糖皮质激素类药物？（单选题）",
+        "您是否知道该药物属于糖皮质激素类药物？",
+        "知道该药物属于糖皮质激素类药物？"
+      ],
+      "page_num": 21,
+      "image_size": "1145x1067"
+    },
+    {
+      "filename": "chart_022_您对该药物的包装设计满意度是？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_022_您对该药物的包装设计满意度是？.jpg",
+      "title": "您对该药物的包装设计满意度是？",
+      "raw_title": "：您对该药物的包装设计满意度是？（单选题）",
+      "aliases": [
+        "该药物的包装设计满意度是？",
+        "：您对该药物的包装设计满意度是？（单选题）",
+        "您对该药物的包装设计满意度是？",
+        "您对该药物的包装设计满意度是",
+        "您对该药物的包装设计满意度"
+      ],
+      "page_num": 22,
+      "image_size": "1145x1067"
+    },
+    {
+      "filename": "chart_023_您是否遇到过该药物缺货的情况？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_023_您是否遇到过该药物缺货的情况？.jpg",
+      "title": "您是否遇到过该药物缺货的情况？",
+      "raw_title": "：您是否遇到过该药物缺货的情况？（单选题）",
+      "aliases": [
+        "遇到过该药物缺货的情况？",
+        "：您是否遇到过该药物缺货的情况？（单选题）",
+        "您是否遇到过该药物缺货的情况",
+        "您是否遇到过该药物缺货的情况？"
+      ],
+      "page_num": 23,
+      "image_size": "1147x1067"
+    },
+    {
+      "filename": "chart_024_使用该药物后，您是否出现过胸闷、气短的情况？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_024_使用该药物后，您是否出现过胸闷、气短的情况？.jpg",
+      "title": "使用该药物后，您是否出现过胸闷、气短的情况？",
+      "raw_title": "：使用该药物后，您是否出现过胸闷、气短的情况？（单选题）",
+      "aliases": [
+        "使用该药物后，您是否出现过胸闷、气短的情况",
+        "使用该药物后，您是否出现过胸闷、气短的情况？",
+        "：使用该药物后，您是否出现过胸闷、气短的情况？（单选题）"
+      ],
+      "page_num": 24,
+      "image_size": "1145x1067"
+    },
+    {
+      "filename": "chart_025_您认为该药物在哪些方面最需要改进？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\吸入用布地奈德混悬液使用情况调研问卷-报告\\charts\\chart_025_您认为该药物在哪些方面最需要改进？.jpg",
+      "title": "您认为该药物在哪些方面最需要改进？",
+      "raw_title": "：您认为该药物在哪些方面最需要改进？（单选题）",
+      "aliases": [
+        "您认为该药物在哪些方面最需要改进",
+        "：您认为该药物在哪些方面最需要改进？（单选题）",
+        "您认为该药物在哪些方面最需要改进？"
+      ],
+      "page_num": 25,
+      "image_size": "1145x1127"
+    }
+  ]
+}

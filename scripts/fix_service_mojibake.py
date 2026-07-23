@@ -1,0 +1,73 @@
+from pathlib import Path
+
+
+path = Path(r"e:\WORKSPACE\WorkSurface\backend\report_studio\service.py")
+text = path.read_text(encoding="utf-8")
+
+replacements = {
+    "# 鐎电厧鍙嗛悥鍓佹窗瑜版洜娈?thought 鏉╁洦鎶ら崙鑺ユ殶": "# 导入父目录中的 thought 过滤函数",
+    '"report_title") or "璋冪爺鍒嗘瀽鎶ュ憡"': '"report_title") or "调研分析报告"',
+    '"report_title") or "鐠嬪啰鐖洪崚鍡樼€介幎銉ユ啞"': '"report_title") or "调研分析报告"',
+    'detail="鎶ュ憡宸ヤ綔鍖轰笉瀛樺湪"': 'detail="报告工作区不存在"',
+    'logger.warning("鎶ュ憡绱犳潗鏍煎紡涓嶆敮鎸? filename=%s suffix=%s", upload_file.filename, suffix)': 'logger.warning("报告素材格式不支持: filename=%s suffix=%s", upload_file.filename, suffix)',
+    "detail=f\"鏆備笉鏀寔璇ユ姤鍛婄礌鏉愭牸寮忥細{suffix or '鏃犳墿灞曞悕'}锛屽缓璁娇鐢?PDF銆丏OCX銆乀XT銆丮D銆乆LSX銆乆LS\"": "detail=f\"暂不支持该报告素材格式：{suffix or '无扩展名'}，建议使用 PDF、DOCX、TXT、MD、XLSX、XLS\"",
+    'logger.warning("鎶ュ憡绱犳潗瑙ｆ瀽涓虹┖: filename=%s suffix=%s path=%s", upload_file.filename, suffix, stored_path)': 'logger.warning("报告素材解析为空: filename=%s suffix=%s path=%s", upload_file.filename, suffix, stored_path)',
+    'detail="鏂囦欢宸蹭笂浼狅紝浣嗘湭鑳借В鏋愬嚭鏂囨湰鍐呭銆傝纭鏂囨。涓嶆槸鎵弿浠?绾浘鐗囷紝鎴栨敼鐢ㄥ彲澶嶅埗鏂囨湰鐨?PDF銆丏OCX銆乀XT銆丮D銆乆LSX銆乆LS"': 'detail="文件已上传，但未能解析出文本内容。请确认文档不是扫描件或纯图片，或改用可复制文本的 PDF、DOCX、TXT、MD、XLSX、XLS"',
+    "detail=f\"鏆備笉鏀寔璇ュ浘鐗囨牸寮忥細{suffix or '鏃犳墿灞曞悕'}锛岃浣跨敤 PNG銆丣PG銆丣PEG銆乄EBP銆丅MP銆丟IF\"": "detail=f\"暂不支持该图片格式：{suffix or '无扩展名'}，请使用 PNG、JPG、JPEG、WEBP、BMP、GIF\"",
+    'detail="涓嶆敮鎸佺殑绱犳潗绫诲瀷"': 'detail="不支持的素材类型"',
+    'logger.warning("鍒犻櫎鎶ュ憡绱犳潗澶辫触: %s", existing_path)': 'logger.warning("删除报告素材失败: %s", existing_path)',
+    'detail="绔犺妭妯℃澘涓嶅瓨鍦?"': 'detail="章节模板不存在"',
+    'detail="褰撳墠绔犺妭宸插仠鐢?"': 'detail="当前章节已停用"',
+    'detail="璇峰厛涓婁紶鎶ュ憡绱犳潗鏂囦欢"': 'detail="请先上传报告素材文件"',
+    'detail="鎶ュ憡绱犳潗瑙ｆ瀽澶辫触"': 'detail="报告素材解析失败"',
+    'yield self._build_status_event("planning", "姝ｅ湪鍒嗘瀽璋冪爺闂骞剁敓鎴愬啓浣滆鍒?..")': 'yield self._build_status_event("planning", "正在分析调研问题并生成写作规划...")',
+    'system_prompt="浣犳槸涓€鍚嶄笓涓氱殑甯傚満璋冪爺鍒嗘瀽甯堬紝鎿呴暱鐞嗚В绔犺妭妯℃澘瑕佹眰銆佹彁鍙栬皟鐮旈棶棰樺苟鍒跺畾璇︾粏鐨勫垎鏋愭姤鍛婂啓浣滆鍒掋€?,"': 'system_prompt="你是一名专业的市场调研分析师，擅长理解章节模板要求、提取调研问题并制定详细的分析报告写作规划。",',
+    "# 鎵€鏈夌珷鑺傞兘浣跨敤缁熶竴鐨勭敓鎴愭祦绋嬶紝鍖呮嫭绗笁绔犮€?": "# 所有章节都使用统一的生成流程，包括第三章。",
+    "# 鎵€鏈夌珷鑺傞兘杩涜鑱旂綉妫€绱€?": "# 所有章节都进行联网检索。",
+    'yield self._build_status_event("research", f"姝ｅ湪涓?{section.get(\'title\', \'\')} 鑱旂綉妫€绱㈠叕寮€璧勬枡...")': 'yield self._build_status_event("research", f"正在为 {section.get(\'title\', \'\')} 联网检索公开资料...")',
+    "f\"鑱旂綉妫€绱㈡垚鍔燂紝宸叉帴鍏?{research_meta.get('provider', '鎼滅储寮曟搸')} 鐨?{research_meta.get('results_count', 0)} 鏉¤祫鏂欙紝骞跺皢缁撳悎鑱旂綉淇℃伅鐢熸垚鍐呭銆?," : "f\"联网检索成功，已接入 {research_meta.get('provider', '搜索引擎')} 的 {research_meta.get('results_count', 0)} 条资料，并将结合联网信息生成内容。\",",
+    'research_meta.get("reason", "鑱旂綉妫€绱㈠け璐ワ紝宸茶嚜鍔ㄥ洖閫€涓烘湰鍦扮煡璇嗙敓鎴愩€?)': 'research_meta.get("reason", "联网检索失败，已自动回退为本地知识生成。")',
+    'research_meta.get("provider", "鎼滅储寮曟搸")': 'research_meta.get("provider", "搜索引擎")',
+    'yield self._build_status_event("generating", f"姝ｅ湪鐢熸垚 {section.get(\'title\', \'\')}...")': 'yield self._build_status_event("generating", f"正在生成 {section.get(\'title\', \'\')}...")',
+    'yield self._build_status_event("generating", f"濮濓絽婀悽鐔稿灇 {section.get(\'title\', \'\')}...")': 'yield self._build_status_event("generating", f"正在生成 {section.get(\'title\', \'\')}...")',
+    'detail="鑷冲皯闇€瑕佷竴涓珷鑺傚唴瀹规墠鑳藉鍑烘姤鍛?"': 'detail="至少需要一个章节内容才能导出报告"',
+    'logger.warning("PDF 瑙ｆ瀽澶辫触: path=%s error=%s", path, exc)': 'logger.warning("PDF 解析失败: path=%s error=%s", path, exc)',
+    'texts.append(f"[宸ヤ綔琛╙ {sheet_name}")': 'texts.append(f"[工作表] {sheet_name}")',
+    'logger.warning("PDF 鍥捐〃鎻愬彇澶辫触: path=%s error=%s", path, exc)': 'logger.warning("PDF 图表提取失败: path=%s error=%s", path, exc)',
+    '"title": f"{path.stem} 鍥捐〃{rel_index + 1}"': '"title": f"{path.stem} 图表{rel_index + 1}"',
+    'return f"绗瑊page_num}椤靛浘琛?"': 'return f"第{page_num}页图表"',
+    'if "鎶ュ憡" in cleaned:': 'if "报告" in cleaned:',
+    'return f"{cleaned} 璋冪爺鍒嗘瀽鎶ュ憡".strip()': 'return f"{cleaned} 调研分析报告".strip()',
+    'if not title or title == "璋冪爺鍒嗘瀽鎶ュ憡":': 'if not title or title == "调研分析报告":',
+    'parts.append("鐢ㄦ埛璋冪爺 甯傚満娲炲療")': 'parts.append("用户调研 市场洞察")',
+    'parts.append("琛屼笟鑳屾櫙 甯傚満鐜扮姸 鏈€鏂板姩鎬?)': 'parts.append("行业背景 市场现状 最新动态")',
+    'parts.append("甯傚満瓒嬪娍 鐢ㄦ埛闇€姹?琛屼笟鐮旂┒")': 'parts.append("市场趋势 用户需求 行业研究")',
+    'parts.append("琛屼笟瓒嬪娍 瀵圭瓥寤鸿 鏈€浣冲疄璺?)': 'parts.append("行业趋势 对策建议 最佳实践")',
+    'parts.append("甯傚満鎬荤粨 瓒嬪娍鍒ゆ柇")': 'parts.append("市场总结 趋势判断")',
+    'detail="鏃犳晥鐨勫浘搴撴枃浠跺悕"': 'detail="无效的图库文件名"',
+    'detail=f"vLLM 璇锋眰澶辫触: {response.status_code}"': 'detail=f"vLLM 请求失败: {response.status_code}"',
+    'detail=f"vLLM 杩斿洖鍐呭鏃犳硶瑙ｆ瀽: {exc}"': 'detail=f"vLLM 返回内容无法解析: {exc}"',
+    'detail=f"vLLM 璇锋眰澶辫触: {response.status_code} {detail}".strip()': 'detail=f"vLLM 请求失败: {response.status_code} {detail}".strip()',
+    'detail=f"鏃犳硶杩炴帴鍒?vLLM: {exc}"': 'detail=f"无法连接到 vLLM: {exc}"',
+    'detail=f"vLLM 璇锋眰瓒呮椂: {exc}"': 'detail=f"vLLM 请求超时: {exc}"',
+    'f"姝ｅ湪琛ラ綈绗笁绔犵己澶辩殑鍒嗘瀽涓庤璁猴細{question_title}"': 'f"正在补齐第三章缺失的分析与讨论：{question_title}"',
+    'f"浣犳鍦ㄨˉ鍐欍€妠effective_title or \'璋冪爺鍒嗘瀽鎶ュ憡\'}銆嬬涓夌珷涓崟涓棶棰樼殑銆愬垎鏋愪笌璁ㄨ銆戙€?,"': 'f"你正在补写《{effective_title or \'调研分析报告\'}》第三章中单个问题的【分析与讨论】。",',
+    '"鍙緭鍑鸿闂鐨勫垎鏋愭鏂囷紝涓嶈杈撳嚭闂鏍囬锛屼笉瑕佽緭鍑恒€愯皟鐮旂粨鏋滄暟鎹€戙€併€愬垎鏋愪笌璁ㄨ銆戞垨鍥捐〃鍗犱綅銆?,"': '"只输出该问题的分析正文，不要输出问题标题，不要输出【调研结果数据】、【分析与讨论】或图表占位。",',
+    '"蹇呴』涓ユ牸鍥寸粫缁欏畾鍘熷鏁版嵁灞曞紑锛岀姝㈢紪閫犳柊鐨勭櫨鍒嗘瘮銆佹牱鏈噺銆侀€夐」鎴栫粨璁恒€?,"': '"必须严格围绕给定原始数据展开，禁止编造新的百分比、样本量、选项或结论。",',
+    'f"姝ｆ枃涓嶅皯浜?{discussion_min} 瀛楋紝閲嶇偣瑙ｉ噴瓒嬪娍銆佸師鍥犮€侀闄╁拰鍙墽琛屽缓璁€?,"': 'f"正文不少于 {discussion_min} 字，重点解释趋势、原因、风险和可执行建议。",',
+    'f"銆愰棶棰樸€慭n{question_number}. {question_title}"': 'f"【问题】\\n{question_number}. {question_title}"',
+    "f\"銆愬師濮嬫暟鎹憳瑕併€慭n{summary_text or '锛堟殏鏃犳憳瑕侊紝璇锋牴鎹師濮嬫憳褰曞垎鏋愶級'}\"": "f\"【原始数据摘要】\\n{summary_text or '（暂无摘要，请根据原始摘录分析）'}\"",
+    "f\"銆愬師濮嬫暟鎹憳褰曘€慭n{excerpt_text or (data_text[:2500] if data_text else '锛堟殏鏃狅級')}\"": "f\"【原始数据摘录】\\n{excerpt_text or (data_text[:2500] if data_text else '（暂无）')}\"",
+    'f"銆愬悓绔犺妭鍏朵粬闂宸茬敓鎴愮殑鍒嗘瀽椋庢牸鍙傝€冦€慭n{sibling_text[:3000]}"': 'f"【同章节其他问题已生成的分析风格参考】\\n{sibling_text[:3000]}"',
+    'if "## 鍥涖€佹渶缁堢粨璁? in quality_result:': 'if "## 四、最终结论" in quality_result:',
+    'quality_result.split("## 鍥涖€佹渶缁堢粨璁?, 1)[1].split("##", 1)[0]': 'quality_result.split("## 四、最终结论", 1)[1].split("##", 1)[0]',
+    'is_passed = "涓嶉€氳繃" not in normalized and "閫氳繃" in normalized': 'is_passed = "不通过" not in normalized and "通过" in normalized',
+    '("## 浜屻€佺粨鏋勬鏌?, "## 涓夈€佸唴瀹硅川閲忔鏌?),': '("## 二、结构检查", "## 三、内容质量检查"),',
+    '("## 涓夈€佸唴瀹硅川閲忔鏌?, "## 鍥涖€佹渶缁堢粨璁?),': '("## 三、内容质量检查", "## 四、最终结论"),',
+    '("## 浜斻€佷慨鏀瑰缓璁?, None),': '("## 五、修改建议", None),',
+}
+
+for old, new in replacements.items():
+    text = text.replace(old, new)
+
+path.write_text(text, encoding="utf-8")

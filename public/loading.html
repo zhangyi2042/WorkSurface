@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>深界智能 - WorkSurface</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: 'Microsoft YaHei', 'PingFang SC', -apple-system, BlinkMacSystemFont, sans-serif;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+            background-image: url('splash-bg.png');
+            background-size: cover;
+            background-position: center;
+            background-repeat: no-repeat;
+        }
+
+        .loading-container {
+            width: 500px;
+            height: 280px;
+            text-align: center;
+            animation: fadeIn 0.5s ease-in;
+        }
+
+        @keyframes fadeIn {
+            from {
+                opacity: 0;
+                transform: scale(0.95);
+            }
+            to {
+                opacity: 1;
+                transform: scale(1);
+            }
+        }
+
+        /* Logo 容器 */
+        .logo-wrapper {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            margin-top: 50px;  /* -130px * 0.7 */
+        }
+
+        /* 菱形到圆形动画 */
+        .logo-shape {
+            width: 88.2px;  /* 126px * 0.7 */
+            height: 88.2px; /* 126px * 0.7 */
+            background: linear-gradient(145deg, #7b6fa8, #4a4e9c, #2d3280);
+            border-radius: 0%;
+            animation:
+                rotateCW 4s linear infinite,
+                morphShape 3s ease-in-out infinite;
+            box-shadow:
+              0 0 28px rgba(107, 95, 168, 0.3),   /* 40px * 0.7 */
+              0 0 56px rgba(74, 78, 156, 0.15);  /* 80px * 0.7 */
+        }
+
+        @keyframes rotateCW {
+            from { transform: rotate(45deg); }
+            to   { transform: rotate(405deg); }
+        }
+
+        @keyframes morphShape {
+            0%   { border-radius: 0%; }
+            25%  { border-radius: 50%; }
+            50%  { border-radius: 0%; }
+            75%  { border-radius: 50%; }
+            100% { border-radius: 0%; }
+        }
+
+        /* 背景光晕装饰 */
+        .glow {
+            position: fixed;
+            width: 420px;   /* 600px * 0.7 */
+            height: 420px;  /* 600px * 0.7 */
+            border-radius: 50%;
+            background: radial-gradient(circle, rgba(107,95,168,0.08) 0%, transparent 70%);
+            pointer-events: none;
+        }
+
+
+
+
+
+
+
+        /* 响应式适配 */
+        @media (max-width: 768px) {
+            .logo-shape {
+                width: 63.7px;   /* 91px * 0.7 */
+                height: 63.7px;  /* 91px * 0.7 */
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="glow"></div>
+    <div class="loading-container">
+        <!-- Logo 区域 -->
+        <div class="logo-wrapper">
+            <div class="logo-shape"></div>
+        </div>
+    </div>
+
+    <script>
+        // 模拟加载完成后的跳转（可根据实际需求修改）
+        window.addEventListener('load', function() {
+            console.log('Loading page ready');
+            
+            // 如果需要自动跳转到主页面，取消下面注释
+            // setTimeout(function() {
+            //     window.location.href = '/';
+            // }, 3000);
+        });
+
+        // 添加键盘快捷键支持
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape' || e.key === 'Enter') {
+                console.log('Skip loading');
+                // 可以添加跳过加载的逻辑
+            }
+        });
+    </script>
+</body>
+</html>

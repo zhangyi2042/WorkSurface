@@ -1,0 +1,54 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+.next/
+out/
+dist/
+build/
+release/
+release-stage/
+
+# Electron build
+electron/dist/
+
+# Environment files
+.env.local
+.env.*.local
+!.env.release.example
+
+# IDE and editors
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Debug and logs
+.dbg/
+debug*.md
+debug*.docx
+*.log
+*.tsbuildinfo
+
+# Memory and agents
+memory/
+.agents/
+.claude/
+
+# Generated files
+next-env.d.ts
+
+# Package manager
+package-lock.json
+
+# Temporary files
+*.tmp
+*.temp
+
+# Word documents (调研报告等)
+*.docx

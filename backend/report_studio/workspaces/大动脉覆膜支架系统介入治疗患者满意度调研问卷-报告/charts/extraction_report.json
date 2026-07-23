@@ -1,0 +1,279 @@
+{
+  "source_file": "20260708172520_大动脉覆膜支架系统介入治疗患者满意度调研问卷-报告.pdf",
+  "total_charts_extracted": 20,
+  "output_directory": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\大动脉覆膜支架系统介入治疗患者满意度调研问卷-报告\\charts",
+  "style": "white_background_black_text",
+  "method": "chart_table_detection_v10.2_with_table_line_protection",
+  "charts": [
+    {
+      "filename": "chart_001_您的年龄段是？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\大动脉覆膜支架系统介入治疗患者满意度调研问卷-报告\\charts\\chart_001_您的年龄段是？.jpg",
+      "title": "您的年龄段是？",
+      "raw_title": "：您的年龄段是？（单选题）",
+      "aliases": [
+        "您的年龄段是",
+        "您的年龄段是？",
+        "：您的年龄段是？（单选题）",
+        "年龄段是？",
+        "您的年龄段"
+      ],
+      "page_num": 1,
+      "image_size": "1070x1104"
+    },
+    {
+      "filename": "chart_002_您本次治疗的主动脉病变类型是？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\大动脉覆膜支架系统介入治疗患者满意度调研问卷-报告\\charts\\chart_002_您本次治疗的主动脉病变类型是？.jpg",
+      "title": "您本次治疗的主动脉病变类型是？",
+      "raw_title": "：您本次治疗的主动脉病变类型是？（单选题）",
+      "aliases": [
+        "：您本次治疗的主动脉病变类型是？（单选题）",
+        "您本次治疗的主动脉病变类型是",
+        "您本次治疗的主动脉病变类型",
+        "您本次治疗的主动脉病变类型是？"
+      ],
+      "page_num": 2,
+      "image_size": "1121x1104"
+    },
+    {
+      "filename": "chart_003_您确诊相关疾病的时长？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\大动脉覆膜支架系统介入治疗患者满意度调研问卷-报告\\charts\\chart_003_您确诊相关疾病的时长？.jpg",
+      "title": "您确诊相关疾病的时长？",
+      "raw_title": "：您确诊相关疾病的时长？（单选题）",
+      "aliases": [
+        "：您确诊相关疾病的时长？（单选题）",
+        "您确诊相关疾病的时长？",
+        "您确诊相关疾病的时长"
+      ],
+      "page_num": 3,
+      "image_size": "1121x1104"
+    },
+    {
+      "filename": "chart_004_术前您最主要的不适症状是？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\大动脉覆膜支架系统介入治疗患者满意度调研问卷-报告\\charts\\chart_004_术前您最主要的不适症状是？.jpg",
+      "title": "术前您最主要的不适症状是？",
+      "raw_title": "：术前您最主要的不适症状是？（单选题）",
+      "aliases": [
+        "术前您最主要的不适症状是？",
+        "术前您最主要的不适症状",
+        "术前您最主要的不适症状是",
+        "：术前您最主要的不适症状是？（单选题）"
+      ],
+      "page_num": 4,
+      "image_size": "1121x1104"
+    },
+    {
+      "filename": "chart_005_您选择介入支架治疗而非开放手术的主要原因？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\大动脉覆膜支架系统介入治疗患者满意度调研问卷-报告\\charts\\chart_005_您选择介入支架治疗而非开放手术的主要原因？.jpg",
+      "title": "您选择介入支架治疗而非开放手术的主要原因？",
+      "raw_title": "：您选择介入支架治疗而非开放手术的主要原因？（单选题）",
+      "aliases": [
+        "您选择介入支架治疗而非开放手术的主要原因？",
+        "您选择介入支架治疗而非开放手术的主要原因",
+        "：您选择介入支架治疗而非开放手术的主要原因？（单选题）"
+      ],
+      "page_num": 5,
+      "image_size": "1134x1104"
+    },
+    {
+      "filename": "chart_006_术前医护是否充分说明手术、支架及风险？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\大动脉覆膜支架系统介入治疗患者满意度调研问卷-报告\\charts\\chart_006_术前医护是否充分说明手术、支架及风险？.jpg",
+      "title": "术前医护是否充分说明手术、支架及风险？",
+      "raw_title": "：术前医护是否充分说明手术、支架及风险？（单选题）",
+      "aliases": [
+        "：术前医护是否充分说明手术、支架及风险？（单选题）",
+        "术前医护是否充分说明手术、支架及风险",
+        "术前医护是否充分说明手术、支架及风险？"
+      ],
+      "page_num": 6,
+      "image_size": "1110x1104"
+    },
+    {
+      "filename": "chart_007_您对术前检查与评估流程的满意度？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\大动脉覆膜支架系统介入治疗患者满意度调研问卷-报告\\charts\\chart_007_您对术前检查与评估流程的满意度？.jpg",
+      "title": "您对术前检查与评估流程的满意度？",
+      "raw_title": "：您对术前检查与评估流程的满意度？（单选题）",
+      "aliases": [
+        "您对术前检查与评估流程的满意度",
+        "您对术前检查与评估流程的满意度？",
+        "术前检查与评估流程的满意度？",
+        "：您对术前检查与评估流程的满意度？（单选题）"
+      ],
+      "page_num": 7,
+      "image_size": "1121x1104"
+    },
+    {
+      "filename": "chart_008_您是否了解所使用的为先健大动脉覆膜支架？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\大动脉覆膜支架系统介入治疗患者满意度调研问卷-报告\\charts\\chart_008_您是否了解所使用的为先健大动脉覆膜支架？.jpg",
+      "title": "您是否了解所使用的为先健大动脉覆膜支架？",
+      "raw_title": "：您是否了解所使用的为先健大动脉覆膜支架？（单选题）",
+      "aliases": [
+        "您是否了解所使用的为先健大动脉覆膜支架",
+        "了解所使用的为先健大动脉覆膜支架？",
+        "：您是否了解所使用的为先健大动脉覆膜支架？（单选题）",
+        "您是否了解所使用的为先健大动脉覆膜支架？"
+      ],
+      "page_num": 8,
+      "image_size": "1118x1104"
+    },
+    {
+      "filename": "chart_009_术后您的住院时长约为？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\大动脉覆膜支架系统介入治疗患者满意度调研问卷-报告\\charts\\chart_009_术后您的住院时长约为？.jpg",
+      "title": "术后您的住院时长约为？",
+      "raw_title": "：术后您的住院时长约为？（单选题）",
+      "aliases": [
+        "术后您的住院时长约为？",
+        "：术后您的住院时长约为？（单选题）",
+        "术后您的住院时长约为"
+      ],
+      "page_num": 9,
+      "image_size": "1126x1104"
+    },
+    {
+      "filename": "chart_010_术后穿刺部位（大腿 手臂）恢复情况？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\大动脉覆膜支架系统介入治疗患者满意度调研问卷-报告\\charts\\chart_010_术后穿刺部位（大腿 手臂）恢复情况？.jpg",
+      "title": "术后穿刺部位（大腿 手臂）恢复情况？",
+      "raw_title": "：术后穿刺部位（大腿 手臂）恢复情况？（单选题）",
+      "aliases": [
+        "：术后穿刺部位（大腿 手臂）恢复情况？（单选题）",
+        "术后穿刺部位（大腿 手臂）恢复情况",
+        "术后穿刺部位（大腿 手臂）恢复情况？"
+      ],
+      "page_num": 10,
+      "image_size": "1094x1104"
+    },
+    {
+      "filename": "chart_011_术后原发病相关不适改善程度？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\大动脉覆膜支架系统介入治疗患者满意度调研问卷-报告\\charts\\chart_011_术后原发病相关不适改善程度？.jpg",
+      "title": "术后原发病相关不适改善程度？",
+      "raw_title": "：术后原发病相关不适改善程度？（单选题）",
+      "aliases": [
+        "术后原发病相关不适改善程度？",
+        "：术后原发病相关不适改善程度？（单选题）",
+        "术后原发病相关不适改善程度"
+      ],
+      "page_num": 11,
+      "image_size": "1137x1104"
+    },
+    {
+      "filename": "chart_012_术后是否出现支架相关不适？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\大动脉覆膜支架系统介入治疗患者满意度调研问卷-报告\\charts\\chart_012_术后是否出现支架相关不适？.jpg",
+      "title": "术后是否出现支架相关不适？",
+      "raw_title": "：术后是否出现支架相关不适？（单选题）",
+      "aliases": [
+        "：术后是否出现支架相关不适？（单选题）",
+        "术后是否出现支架相关不适",
+        "术后是否出现支架相关不适？"
+      ],
+      "page_num": 12,
+      "image_size": "1121x1104"
+    },
+    {
+      "filename": "chart_013_您术后日常活动能力恢复情况？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\大动脉覆膜支架系统介入治疗患者满意度调研问卷-报告\\charts\\chart_013_您术后日常活动能力恢复情况？.jpg",
+      "title": "您术后日常活动能力恢复情况？",
+      "raw_title": "：您术后日常活动能力恢复情况？（单选题）",
+      "aliases": [
+        "您术后日常活动能力恢复情况？",
+        "您术后日常活动能力恢复情况",
+        "：您术后日常活动能力恢复情况？（单选题）"
+      ],
+      "page_num": 13,
+      "image_size": "1070x1104"
+    },
+    {
+      "filename": "chart_014_您是否按医嘱完成术后复查（ 超声等）？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\大动脉覆膜支架系统介入治疗患者满意度调研问卷-报告\\charts\\chart_014_您是否按医嘱完成术后复查（ 超声等）？.jpg",
+      "title": "您是否按医嘱完成术后复查（ 超声等）？",
+      "raw_title": "：您是否按医嘱完成术后复查（ 超声等）？（单选题）",
+      "aliases": [
+        "按医嘱完成术后复查（ 超声等）？",
+        "您是否按医嘱完成术后复查（ 超声等）",
+        "：您是否按医嘱完成术后复查（ 超声等）？（单选题）",
+        "您是否按医嘱完成术后复查（ 超声等）？"
+      ],
+      "page_num": 14,
+      "image_size": "1110x1104"
+    },
+    {
+      "filename": "chart_015_术后用药指导与依从性支持是否满意？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\大动脉覆膜支架系统介入治疗患者满意度调研问卷-报告\\charts\\chart_015_术后用药指导与依从性支持是否满意？.jpg",
+      "title": "术后用药指导与依从性支持是否满意？",
+      "raw_title": "：术后用药指导与依从性支持是否满意？（单选题）",
+      "aliases": [
+        "：术后用药指导与依从性支持是否满意？（单选题）",
+        "术后用药指导与依从性支持是否满意",
+        "术后用药指导与依从性支持是否满意？"
+      ],
+      "page_num": 15,
+      "image_size": "1121x1104"
+    },
+    {
+      "filename": "chart_016_您对本次支架介入治疗总体效果满意度？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\大动脉覆膜支架系统介入治疗患者满意度调研问卷-报告\\charts\\chart_016_您对本次支架介入治疗总体效果满意度？.jpg",
+      "title": "您对本次支架介入治疗总体效果满意度？",
+      "raw_title": "：您对本次支架介入治疗总体效果满意度？（单选题）",
+      "aliases": [
+        "您对本次支架介入治疗总体效果满意度？",
+        "您对本次支架介入治疗总体效果满意度",
+        "本次支架介入治疗总体效果满意度？",
+        "：您对本次支架介入治疗总体效果满意度？（单选题）"
+      ],
+      "page_num": 16,
+      "image_size": "1121x1104"
+    },
+    {
+      "filename": "chart_017_您对手术及护理团队服务满意度？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\大动脉覆膜支架系统介入治疗患者满意度调研问卷-报告\\charts\\chart_017_您对手术及护理团队服务满意度？.jpg",
+      "title": "您对手术及护理团队服务满意度？",
+      "raw_title": "：您对手术及护理团队服务满意度？（单选题）",
+      "aliases": [
+        "您对手术及护理团队服务满意度",
+        "手术及护理团队服务满意度？",
+        "：您对手术及护理团队服务满意度？（单选题）",
+        "您对手术及护理团队服务满意度？"
+      ],
+      "page_num": 17,
+      "image_size": "1137x1104"
+    },
+    {
+      "filename": "chart_018_本次治疗给您带来的经济压力？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\大动脉覆膜支架系统介入治疗患者满意度调研问卷-报告\\charts\\chart_018_本次治疗给您带来的经济压力？.jpg",
+      "title": "本次治疗给您带来的经济压力？",
+      "raw_title": "：本次治疗给您带来的经济压力？（单选题）",
+      "aliases": [
+        "本次治疗给您带来的经济压力",
+        "本次治疗给您带来的经济压力？",
+        "：本次治疗给您带来的经济压力？（单选题）"
+      ],
+      "page_num": 18,
+      "image_size": "1137x1104"
+    },
+    {
+      "filename": "chart_019_若亲友需同类治疗，您是否推荐先健支架介入？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\大动脉覆膜支架系统介入治疗患者满意度调研问卷-报告\\charts\\chart_019_若亲友需同类治疗，您是否推荐先健支架介入？.jpg",
+      "title": "若亲友需同类治疗，您是否推荐先健支架介入？",
+      "raw_title": "：若亲友需同类治疗，您是否推荐先健支架介入？（单选题）",
+      "aliases": [
+        "：若亲友需同类治疗，您是否推荐先健支架介入？（单选题）",
+        "若亲友需同类治疗，您是否推荐先健支架介入？",
+        "若亲友需同类治疗，您是否推荐先健支架介入"
+      ],
+      "page_num": 19,
+      "image_size": "1110x1104"
+    },
+    {
+      "filename": "chart_020_您认为最需改进的方面是？.jpg",
+      "filepath": "E:\\WORKSPACE\\WorkSurface\\backend\\report_studio\\workspaces\\大动脉覆膜支架系统介入治疗患者满意度调研问卷-报告\\charts\\chart_020_您认为最需改进的方面是？.jpg",
+      "title": "您认为最需改进的方面是？",
+      "raw_title": "：您认为最需改进的方面是？（单选题）",
+      "aliases": [
+        "您认为最需改进的方面是？",
+        "：您认为最需改进的方面是？（单选题）",
+        "您认为最需改进的方面是",
+        "您认为最需改进的方面"
+      ],
+      "page_num": 20,
+      "image_size": "1121x1104"
+    }
+  ]
+}

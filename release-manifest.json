@@ -1,0 +1,32 @@
+{
+  "runtime": {
+    "apiBaseUrl": "http://127.0.0.1:728",
+    "backendHost": "127.0.0.1",
+    "backendPort": 728,
+    "vllmUrl": "http://192.168.78.125:8000/v1",
+    "legacyVllmUrl": "http://192.168.78.125:8000/v1",
+    "model": "qwen3.6-27b",
+    "comfyuiUrl": "http://127.0.0.1:8189"
+  },
+  "packaging": {
+    "requiredExtraResources": [
+      {
+        "from": "backend/media_workflows",
+        "to": "backend-resources/media_workflows"
+      },
+      {
+        "from": "backend/report_studio/chapter_templates.json",
+        "to": "backend-resources/report_studio/chapter_templates.json"
+      },
+      {
+        "from": "backend/report_studio/galleries",
+        "to": "backend-resources/report_studio/galleries"
+      }
+    ]
+  },
+  "verification": {
+    "packagedBackendPort": 18080,
+    "requiredTemplateCount": 1,
+    "requiredGalleryAssetTypes": ["cover", "background"]
+  }
+}

@@ -1,4 +1,3 @@
-import asyncio
 import json
 import logging
 import os
@@ -20,15 +19,13 @@ if not _sys_path_updated:
     if _parent not in sys.path:
         sys.path.insert(0, _parent)
     _sys_path_updated = True
-from document import (
-    DEFAULT_VLLM_URL,
-    _resolve_model_id,
-    apply_reasoning_depth_settings,
+from reasoning_utils import apply_reasoning_depth_settings, normalize_max_tokens, with_no_think_instruction
+from shared_vllm import DEFAULT_VLLM_URL, resolve_model_id as _resolve_model_id
+from stream_output import (
     extract_content_from_chunk,
     flush_think_buffer,
-    normalize_max_tokens,
+    stream_text_incrementally,
     strip_thinking_output,
-    with_no_think_instruction,
 )
 
 from .doc_builder import build_report_docx_bytes, finalize_docx_for_wps
@@ -1040,13 +1037,8 @@ class ReportStudioService:
         return f"[[STREAM]]{json.dumps(payload, ensure_ascii=False)}\n"
 
     async def _stream_text_incrementally(self, text: str, *, chunk_size: int = 24) -> AsyncGenerator[str, None]:
-        normalized = text or ""
-        if not normalized:
-            return
-        safe_chunk_size = max(1, chunk_size)
-        for start in range(0, len(normalized), safe_chunk_size):
-            yield normalized[start : start + safe_chunk_size]
-            await asyncio.sleep(0)
+        async for chunk in stream_text_incrementally(text, chunk_size=chunk_size):
+            yield chunk
 
     def _build_section_research_query(
         self,

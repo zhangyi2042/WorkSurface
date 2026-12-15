@@ -54,6 +54,7 @@ declare global {
       fetchVllmModels: (
         vllmUrl: string
       ) => Promise<{ data?: Array<{ id?: string; object?: string; owned_by?: string }> }>;
+      getAppVersion: () => Promise<{ success: boolean; version?: string; error?: string }>;
       saveSettings: (settings: any) => Promise<{ success: boolean; error?: string }>;
       loadSettings: () => Promise<any>;
       saveAppState: (namespace: string, state: any) => Promise<{ success: boolean; error?: string }>;

@@ -77,7 +77,20 @@ function createSplashWindow() {
   // 加载本地 HTML 文件作为启动画面
   const splashPath = path.join(__dirname, '../public/loading.html');
   if (fs.existsSync(splashPath)) {
-    splashWindow.loadFile(splashPath);
+    splashWindow.loadFile(splashPath).then(() => {
+      if (!splashWindow || splashWindow.isDestroyed()) return;
+      const versionText = JSON.stringify(`Version ${app.getVersion()}`);
+      return splashWindow.webContents.executeJavaScript(`
+        (function() {
+          const versionNode = document.getElementById('app-version');
+          if (versionNode) {
+            versionNode.textContent = ${versionText};
+          }
+        })();
+      `);
+    }).catch((error) => {
+      console.warn('[Splash] 写入版本号失败:', error);
+    });
     console.log('[Splash] 启动画面已创建');
   } else {
     console.warn('[Splash] 警告: 未找到启动画面文件:', splashPath);
@@ -1250,6 +1263,15 @@ function normalizeAppStateRoot(rawState) {
 }
 
 // 保存设置 IPC（仅保存配置项）
+ipcMain.handle('get-app-version', async () => {
+  try {
+    return { success: true, version: app.getVersion() };
+  } catch (error) {
+    console.error('[App] 读取版本号失败:', error);
+    return { success: false, version: '', error: error.message };
+  }
+});
+
 ipcMain.handle('save-settings', async (event, settings) => {
   try {
     const sanitizedVllmUrl = sanitizeVllmUrl(settings?.vllmUrl ?? settings?.lmStudioUrl);

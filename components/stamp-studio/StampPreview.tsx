@@ -4,7 +4,18 @@ import { forwardRef, memo, useId, useMemo } from "react";
 import type { ForwardedRef } from "react";
 import {
   buildEllipseArcPath,
+  getStampFontFamily,
+  normalizeRectLines,
+  OVAL_CENTER_DEFAULT_STRETCH,
+  OVAL_CENTER_DEFAULT_Y,
+  OVAL_FOOTER_DEFAULT_STRETCH,
+  OVAL_FOOTER_DEFAULT_TEXT,
+  OVAL_FOOTER_DEFAULT_Y,
+  RECT_DIGITS_DEFAULT_Y,
+  RECT_LINE_DEFAULT_Y,
   starPolygonPoints,
+  type OvalTextItem,
+  type StampCustomStroke,
   type StampSpec,
 } from "./stampSvg";
 
@@ -12,13 +23,15 @@ export interface StampPreviewProps {
   spec: StampSpec;
   size?: number;
   className?: string;
-  scratchSeed?: number;
+  scratchSeed?: number | null;
   distressSeed?: number;
   distressIntensity?: number;
   wipeSpan?: number;
   wipeAngle?: number;
   wipeSeverity?: number;
   wipeArcWidth?: number;
+  /** 手画防伪线（仅圆形章生效，与随机防伪印共用刮痕遮罩） */
+  customStrokes?: StampCustomStroke[];
   renderQuality?: "full" | "thumbnail";
 }
 
@@ -135,6 +148,124 @@ const getArcSpanDeg = (startDeg: number, endDeg: number, direction: "ccw" | "cw"
   return ((start - end + 360) % 360) || 360;
 };
 
+/**
+ * 椭圆弧上均分布局文字（按弧长均分而非参数角均分，贴合真实印章观感）。
+ * rot = 让字符“顶部”沿椭圆法线方向的旋转角（默认朝外 = 顶部弧；inward = true 时朝内 = 底部弧）。
+ * spacingScale: 字距缩放，以弧中心向两侧收缩/拉伸（1 = 均匀分布）。
+ * tiltFactor: 倾斜衰减系数，让两侧字符比几何切线更直立，贴合实体印章观感。
+ * tiltMode: "normal" 按椭圆法线；"center" 按“相对弧中心的角度 × tiltFactor”，
+ *           倾斜量天然随弧排跨度（字数、字距）增减，外侧字符不会出现过陡的法线角。
+ * maxTiltDeg: 仅 center 模式，逐字封顶的最大倾斜角（实体印章两端字符不会无限侧倒）。
+ */
+const placeEllipseArcChars = ({
+  cx,
+  cy,
+  rx,
+  ry,
+  startDeg,
+  endDeg,
+  direction,
+  count,
+  inward = false,
+  spacingScale = 1,
+  tiltFactor = 1,
+  tiltMode = "normal",
+  tiltCenterDeg,
+  maxTiltDeg,
+}: {
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  startDeg: number;
+  endDeg: number;
+  direction: "ccw" | "cw";
+  count: number;
+  inward?: boolean;
+  spacingScale?: number;
+  tiltFactor?: number;
+  tiltMode?: "normal" | "center";
+  tiltCenterDeg?: number;
+  maxTiltDeg?: number;
+}) => {
+  const positions: Array<{ x: number; y: number; rot: number }> = [];
+  if (count <= 0) return { positions, total: 0 };
+  const deltaDeg = direction === "ccw"
+    ? ((endDeg - startDeg + 360) % 360) || 360
+    : -(((startDeg - endDeg + 360) % 360) || 360);
+  const samples = 256;
+  const startRad = (startDeg * Math.PI) / 180;
+  const stepRad = (deltaDeg * Math.PI) / 180;
+  const xs: number[] = [];
+  const ys: number[] = [];
+  const lens: number[] = [0];
+  for (let i = 0; i <= samples; i += 1) {
+    const t = startRad + (stepRad * i) / samples;
+    const x = cx + rx * Math.cos(t);
+    const y = cy + ry * Math.sin(t);
+    xs.push(x);
+    ys.push(y);
+    if (i > 0) {
+      lens.push(lens[i - 1] + Math.hypot(x - xs[i - 1], y - ys[i - 1]));
+    }
+  }
+  const total = lens[samples];
+  if (total <= 0) return { positions, total: 0 };
+  const sign = inward ? -1 : 1;
+  for (let idx = 0; idx < count; idx += 1) {
+    const baseFrac = count === 1 ? 0.5 : idx / (count - 1);
+    const frac = clamp((baseFrac - 0.5) * spacingScale + 0.5, 0, 1);
+    const target = total * frac;
+    let hi = 0;
+    while (hi < samples && lens[hi] < target) hi += 1;
+    const i0 = Math.max(0, hi - 1);
+    const segLen = lens[hi] - lens[i0];
+    const f = segLen > 0 ? (target - lens[i0]) / segLen : 0;
+    const x = xs[i0] + (xs[hi] - xs[i0]) * f;
+    const y = ys[i0] + (ys[hi] - ys[i0]) * f;
+    const t = startRad + (stepRad * (i0 + f)) / samples;
+    const paramDeg = (t * 180) / Math.PI;
+    let rot: number;
+    if (tiltMode === "center" && tiltCenterDeg != null) {
+      // 按相对弧中心的角度成比例倾斜（近放射状），两端逐字封顶，避免最外侧字过度侧倒
+      const offset = ((paramDeg - tiltCenterDeg + 540) % 360) - 180;
+      rot = offset * tiltFactor;
+      if (maxTiltDeg != null) rot = clamp(rot, -maxTiltDeg, maxTiltDeg);
+    } else {
+      rot = ((Math.atan2(sign * rx * Math.cos(t), -sign * ry * Math.sin(t)) * 180) / Math.PI) * tiltFactor;
+    }
+    positions.push({ x, y, rot });
+  }
+  return { positions, total };
+};
+
+/**
+ * 根据内容长度计算椭圆弧排的角跨度：
+ * - baseStepDeg × (字符数 - 1) 是 100% 字距下的基准跨度，内容越短跨度越小、两侧倾斜越轻；
+ * - spacingScale 只扩展跨度，不改变字号；跨度到达 maxSpanDeg 后为止，避免绕到章体下半部分。
+ */
+const computeOvalArcSpan = ({
+  count,
+  baseStepDeg,
+  maxSpanDeg,
+  spacingScale,
+  fontStepDeg,
+}: {
+  count: number;
+  baseStepDeg: number;
+  maxSpanDeg: number;
+  spacingScale: number;
+  /** 字号计算用的基准单字角度：与排布跨度解耦，跨度变大时字号不被撑大 */
+  fontStepDeg?: number;
+}) => {
+  const baseSpanDeg = Math.max(0, count - 1) * baseStepDeg;
+  const fontBaseSpanDeg = Math.max(0, count - 1) * (fontStepDeg ?? baseStepDeg);
+  return {
+    fontSpanDeg: Math.min(maxSpanDeg, fontBaseSpanDeg),
+    spanDeg: Math.min(maxSpanDeg, baseSpanDeg * spacingScale),
+  };
+};
+
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
 const fitTextToWidth = ({
@@ -143,18 +274,83 @@ const fitTextToWidth = ({
   minFontSize,
   maxWidth,
   letterSpacing = 0,
+  charWidthRatio = 1,
 }: {
   text: string;
   baseFontSize: number;
   minFontSize: number;
   maxWidth: number;
   letterSpacing?: number;
+  /** 单字符平均字宽占字号比例：中文约 1，数字/大写字母约 0.58-0.62 */
+  charWidthRatio?: number;
 }) => {
   const count = Array.from(text).length;
   if (count <= 0) return baseFontSize;
-  const estimatedWidth = count * baseFontSize + Math.max(0, count - 1) * letterSpacing;
+  const estimatedWidth = count * baseFontSize * charWidthRatio + Math.max(0, count - 1) * letterSpacing;
   const scale = estimatedWidth > maxWidth ? maxWidth / estimatedWidth : 1;
   return clamp(baseFontSize * scale, minFontSize, baseFontSize);
+};
+
+/** 椭圆章中部/下部横排文字：水平居中，字号按可用宽度自适应，支持大小/宽窄/高矮/字距缩放 */
+const renderOvalHLine = ({
+  key,
+  text,
+  cx,
+  y,
+  fill,
+  fontFamily,
+  fontWeight,
+  baseFontSize,
+  minFontSize,
+  maxWidth,
+  charWidthRatio = 1,
+  defaultStretch = 100,
+  item,
+}: {
+  key: string;
+  text: string;
+  cx: number;
+  y: number;
+  fill: string;
+  fontFamily: string;
+  fontWeight: number | string;
+  baseFontSize: number;
+  minFontSize: number;
+  maxWidth: number;
+  charWidthRatio?: number;
+  /** 高矮滑块 100% 对应的纵向拉伸基线（%），用于匹配参考图的瘦高字形 */
+  defaultStretch?: number;
+  item: OvalTextItem;
+}) => {
+  const count = Array.from(text).length;
+  if (count === 0) return null;
+  const sizeScale = clamp(item.size ?? 100, 30, 130) / 100;
+  const widthScale = clamp(item.width ?? 100, 50, 160) / 100;
+  const heightScale = (clamp(item.stretch ?? 100, 80, 160) / 100) * (defaultStretch / 100);
+  const letterSpacing = clamp(item.spacing ?? 0, -10, 10);
+  const fitted = fitTextToWidth({ text, baseFontSize, minFontSize, maxWidth, letterSpacing, charWidthRatio });
+  const fontSize = clamp(fitted * sizeScale, minFontSize * 0.5, 72);
+  return (
+    <text
+      key={key}
+      x={cx + letterSpacing / 2} /* 补偿 letter-spacing 尾随空格，使可见文字真正居中 */
+      y={y}
+      fill={fill}
+      stroke={fill}
+      strokeWidth={0.55}
+      paintOrder="stroke"
+      fontSize={fontSize}
+      fontFamily={fontFamily}
+      fontWeight={fontWeight}
+      letterSpacing={letterSpacing}
+      textAnchor="middle"
+      dominantBaseline="middle"
+      opacity="0.95"
+      transform={`translate(${cx} ${y}) scale(${widthScale.toFixed(3)} ${heightScale.toFixed(3)}) translate(${-cx} ${-y})`}
+    >
+      {text}
+    </text>
+  );
 };
 
 const CIRCLE_LAYOUT = {
@@ -176,6 +372,15 @@ const CIRCLE_LAYOUT = {
     radiusRatio: 0.91,
     fontSizeRatio: 0.1,
     fontWeight: 600 as const,
+  },
+  // 底部自定义横排文字（示意图"娱乐专用章"样式）：星徽下方、圆环内侧横排居中
+  bottomText: {
+    cy: 155.5,
+    baseFontSize: 18,
+    minFontSize: 10.5,
+    maxWidth: 100,
+    letterSpacing: 4,
+    fontWeight: 700 as const,
   },
   star: {
     cyOffsetRatio: 0,
@@ -202,6 +407,60 @@ const SQUARE_LAYOUT = {
   digitsY: 171,
   digitsInsetX: 36,
   digitsFontSize: 11.5,
+} as const;
+
+/** 直角方形章（200×200 视窗）：粗外框 + 细内框双框 + 三行横排文字（公司名拆行 + 底部数字） */
+const RECT_LAYOUT = {
+  frame: {
+    outer: { x: 8, y: 10, width: 184, height: 180, strokeWidth: 6.1 },
+    // 内框只存线宽：位置按描边补偿方向在渲染时逐向解算，保证四边间隙相等
+    inner: { strokeWidth: 2.2 },
+  },
+  /** 基准渲染缩放：整体形状滑块（50-130%）的 100% 对应值，给等比放大留足画布余量 */
+  baseScale: 0.8,
+  /** 内框内可用文字宽度 */
+  textMaxWidth: 152,
+  digitsBaseFontSize: 16,
+} as const;
+
+/** 椭圆章公司名称文字外缘到外框内侧的目标缝隙（viewBox 单位），字号变化时排布半径自适应内缩 */
+const OVAL_TOP_TEXT_RING_GAP = 3.2;
+
+/** 椭圆章布局（260×200 viewBox，中心 130,100）：单椭圆环 + 五角星 + 顶部弧排公司名 + 底部弧排编号，参照圆形章观感 */
+const OVAL_LAYOUT = {
+  ringRx: 112,
+  ringRy: 84,
+  ringStrokeWidth: 7.4,
+  topText: {
+    /** 弧排中心角（270° = 椭圆正上方） */
+    centerDeg: 270,
+    /** 100% 字距下每个字符占用的角度（参考实体印章：13 字公司名约 192° 弧，两端落到八点/四点方向） */
+    baseStepDeg: 16,
+    /** 字号自适应用的基准单字角度（与排布跨度解耦，避免跨度加大时字被撑大） */
+    fontStepDeg: 14.3,
+    /** 弧排最大跨度：避免字距过大时绕到章体下半部分 */
+    maxSpanDeg: 220,
+    direction: "ccw" as const,
+    rxRatio: 0.85,
+    ryRatio: 0.76,
+    fontSizeRatio: 0.42, // 字号上限相对环水平半径 rx 的比例
+    fontWeight: 700 as const,
+    /** 与圆形章一致：每个字始终沿径向排列（旋转角 = 相对弧心角，顶部指向印章中心外侧） */
+    tiltScale: 1,
+  },
+  bottomDigits: {
+    /** 弧排中心角（90° = 椭圆正下方） */
+    centerDeg: 90,
+    /** 100% 字距下每个数字占用的角度 */
+    baseStepDeg: 7,
+    maxSpanDeg: 120,
+    direction: "cw" as const,
+    rxRatio: 0.87,
+    ryRatio: 0.775,
+    fontSizeRatio: 0.13,
+    fontWeight: 600 as const,
+    tiltFactor: 0.7,
+  },
 } as const;
 
 const SQUARE_KIND_SUBTITLE: Record<StampSpec["kind"], string> = {
@@ -261,6 +520,7 @@ const StampPreview = (props: StampPreviewProps, ref: ForwardedRef<SVGSVGElement>
     wipeAngle = 180,
     wipeSeverity = 50,
     wipeArcWidth = 60,
+    customStrokes,
     renderQuality = "full",
   } = props;
   const uid = useId().replace(/:/g, "_");
@@ -285,6 +545,15 @@ const StampPreview = (props: StampPreviewProps, ref: ForwardedRef<SVGSVGElement>
         cy: 100,
       };
     }
+    if (spec.shape === "legal") {
+      return {
+        viewBox: "0 0 200 200",
+        width: 200,
+        height: 200,
+        cx: 100,
+        cy: 100,
+      };
+    }
     return {
       viewBox: "0 0 200 200",
       width: 200,
@@ -295,6 +564,15 @@ const StampPreview = (props: StampPreviewProps, ref: ForwardedRef<SVGSVGElement>
   }, [spec.shape]);
 
   const stampInkColor = "var(--stamp-ink)";
+  const stampFontFamily = getStampFontFamily(spec.textFont);
+
+  // 公司名称（顶部/环绕文字）自定义缩放：字号、字距、高矮
+  const topTextSizeScale = clamp(spec.topTextSize ?? 100, 30, 130) / 100;
+  const topTextSpacingScale = clamp(spec.topTextSpacing ?? 100, 60, 160) / 100;
+  // 椭圆章弧排字距允许更大范围：跨度由字符数与字距共同决定，不再用固定上限把字符挤在弧端
+  const ovalTopSpacingScale = clamp(spec.topTextSpacing ?? 100, 20, 300) / 100;
+  const topTextWidthScale = clamp(spec.topTextWidth ?? 100, 50, 160) / 100;
+  const topTextHeightScale = clamp(spec.topTextStretch ?? 100, 80, 160) / 100;
 
   // Outer ring edge wipe: a band segment that extends inward from the outer ring.
   // wipeSpan = inward depth (linear, from outer ring toward center)
@@ -396,13 +674,23 @@ const StampPreview = (props: StampPreviewProps, ref: ForwardedRef<SVGSVGElement>
 
   const bottomArcPath = useMemo(() => {
     if (spec.shape === "oval") {
+      // 底部编号弧带（同时作为手画防伪遮罩里的底部保护区）：跨度跟随编号长度与字距
+      const digitCount = (spec.stampNumber || "").replace(/\D+/g, "").length;
+      const spacingScale = clamp(1 + (spec.bottomDigitsSpacing ?? 0) / 10, 0.1, 4);
+      const { spanDeg } = computeOvalArcSpan({
+        count: Math.max(1, digitCount),
+        baseStepDeg: OVAL_LAYOUT.bottomDigits.baseStepDeg,
+        maxSpanDeg: OVAL_LAYOUT.bottomDigits.maxSpanDeg,
+        spacingScale,
+      });
+      const bandSpan = digitCount > 1 ? spanDeg : 20;
       return buildEllipseArcPath({
         cx: cfg.cx,
         cy: cfg.cy,
-        rx: 84,
-        ry: 57,
-        startDeg: 60,
-        endDeg: 120,
+        rx: OVAL_LAYOUT.ringRx * OVAL_LAYOUT.bottomDigits.rxRatio,
+        ry: OVAL_LAYOUT.ringRy * OVAL_LAYOUT.bottomDigits.ryRatio,
+        startDeg: OVAL_LAYOUT.bottomDigits.centerDeg + bandSpan / 2 + 90,
+        endDeg: OVAL_LAYOUT.bottomDigits.centerDeg - bandSpan / 2 + 90,
       });
     }
     return buildCircleArcPath({
@@ -414,7 +702,7 @@ const StampPreview = (props: StampPreviewProps, ref: ForwardedRef<SVGSVGElement>
       largeArc: 0,
       sweep: 0,
     });
-  }, [cfg.cx, cfg.cy, spec.shape]);
+  }, [cfg.cx, cfg.cy, spec.shape, spec.stampNumber, spec.bottomDigitsSpacing]);
 
   const shapeOutline = useMemo(() => {
     const stroke = stampInkColor;
@@ -446,7 +734,92 @@ const StampPreview = (props: StampPreviewProps, ref: ForwardedRef<SVGSVGElement>
     }
 
     if (spec.shape === "oval") {
-      return <ellipse cx={cfg.cx} cy={cfg.cy} rx="112" ry="84" stroke={stroke} strokeWidth="3.6" fill="none" />;
+      return (
+        <ellipse
+          cx={cfg.cx}
+          cy={cfg.cy}
+          rx={OVAL_LAYOUT.ringRx}
+          ry={OVAL_LAYOUT.ringRy}
+          stroke={stroke}
+          strokeWidth={OVAL_LAYOUT.ringStrokeWidth}
+          fill="none"
+        />
+      );
+    }
+
+    if (spec.shape === "rect") {
+      // 高度比例按 Y 向 transform 缩放，描边会被非等比变形：
+      // 横线保持原粗细（缩放后最终粗细 = 原值 × sy），竖线预乘 sy 补偿，
+      // 使四边最终粗细一致，且随高矮比例等比变化（100% 与原样一致）
+      // 方形端帽会向外延伸半个线宽：横/竖线端点回缩，使端帽外缘
+      // 恰好落在对方线的外侧面上，任意比例下四边端头对齐
+      const sy = RECT_LAYOUT.baseScale * ((spec.overallHeight ?? 100) / 100);
+      const { outer, inner } = RECT_LAYOUT.frame;
+      const oHalf = outer.strokeWidth / 2;
+      const iHalf = inner.strokeWidth / 2;
+      const gap = 2; // 两框白色间隙（最终渲染空间，上下/左右一致，任意高矮比例不变）
+      const oShrink = oHalf * (1 - sy);
+      const iShrink = iHalf * (1 - sy);
+      const ox1 = outer.x;
+      const ox2 = outer.x + outer.width;
+      const oy1 = outer.y;
+      const oy2 = outer.y + outer.height;
+      // X 向（不随 sy 缩放）：竖线线宽已预乘 sy，偏移 = 线宽×sy + 间隙
+      const ix1 = ox1 + oHalf * sy + gap + iHalf * sy;
+      const ix2 = ox2 - oHalf * sy - gap - iHalf * sy;
+      // Y 向（缩放 sy）：横线保持原线宽，group 空间间隙 = 间隙/sy
+      const iy1 = oy1 + oHalf + gap / sy + iHalf;
+      const iy2 = oy2 - oHalf - gap / sy - iHalf;
+      return (
+        <>
+          <path
+            d={`M ${(ox1 + oShrink).toFixed(2)} ${oy1} H ${(ox2 - oShrink).toFixed(2)} M ${(ox1 + oShrink).toFixed(2)} ${oy2} H ${(ox2 - oShrink).toFixed(2)}`}
+            stroke={stroke}
+            strokeWidth={outer.strokeWidth}
+            strokeLinecap="square"
+            fill="none"
+          />
+          <path
+            d={`M ${ox1} ${(oy1 - oShrink).toFixed(2)} V ${(oy2 + oShrink).toFixed(2)} M ${ox2} ${(oy1 - oShrink).toFixed(2)} V ${(oy2 + oShrink).toFixed(2)}`}
+            stroke={stroke}
+            strokeWidth={(outer.strokeWidth * sy).toFixed(3)}
+            strokeLinecap="square"
+            fill="none"
+          />
+          <path
+            d={`M ${(ix1 + iShrink).toFixed(2)} ${iy1} H ${(ix2 - iShrink).toFixed(2)} M ${(ix1 + iShrink).toFixed(2)} ${iy2} H ${(ix2 - iShrink).toFixed(2)}`}
+            stroke={stroke}
+            strokeWidth={inner.strokeWidth}
+            strokeLinecap="square"
+            fill="none"
+            opacity={0.92}
+          />
+          <path
+            d={`M ${ix1} ${(iy1 - iShrink).toFixed(2)} V ${(iy2 + iShrink).toFixed(2)} M ${ix2} ${(iy1 - iShrink).toFixed(2)} V ${(iy2 + iShrink).toFixed(2)}`}
+            stroke={stroke}
+            strokeWidth={(inner.strokeWidth * sy).toFixed(3)}
+            strokeLinecap="square"
+            fill="none"
+            opacity={0.92}
+          />
+        </>
+      );
+    }
+
+    if (spec.shape === "legal") {
+      // 法人章：固定正方形（200×200 viewBox），仅外侧粗外框
+      const outer = { x: 10, y: 10, size: 180, strokeWidth: 6.1 };
+      return (
+        <rect
+          x={outer.x}
+          y={outer.y}
+          width={outer.size}
+          height={outer.size}
+          stroke={stroke}
+          strokeWidth={outer.strokeWidth}
+          fill="none"
+        />
+      );
     }
 
     return (
@@ -459,10 +832,10 @@ const StampPreview = (props: StampPreviewProps, ref: ForwardedRef<SVGSVGElement>
         fill="none"
       />
     );
-  }, [cfg.cx, cfg.cy, spec.shape, stampInkColor]);
+  }, [cfg.cx, cfg.cy, spec.shape, spec.overallHeight, stampInkColor]);
 
   const centerMark = useMemo(() => {
-    if (spec.centerMark === "none" || spec.shape === "square") return null;
+    if (spec.centerMark === "none" || spec.shape === "square" || spec.shape === "rect" || spec.shape === "legal") return null;
     const stroke = stampInkColor;
     const fill = stampInkColor;
     if (spec.shape === "oval") {
@@ -492,6 +865,55 @@ const StampPreview = (props: StampPreviewProps, ref: ForwardedRef<SVGSVGElement>
     );
   }, [cfg.cx, cfg.cy, spec.centerMark, spec.shape, stampInkColor]);
 
+  // 椭圆章·中部横排文字（公司税号）：水平居中于椭圆中部，内容取 spec.taxNumber
+  const ovalCenterText = useMemo(() => {
+    if (spec.shape !== "oval") return null;
+    const item = spec.ovalCenter ?? {};
+    if (item.enabled === false) return null;
+    const text = (spec.taxNumber || "").replace(/\s+/g, "");
+    if (!text) return null;
+    const y = item.y ?? OVAL_CENTER_DEFAULT_Y;
+    return renderOvalHLine({
+      key: "oval_center",
+      text,
+      cx: cfg.cx,
+      y,
+      fill: stampInkColor,
+      fontFamily: stampFontFamily,
+      fontWeight: 700,
+      baseFontSize: 26,
+      minFontSize: 7,
+      maxWidth: 166,
+      charWidthRatio: 0.58,
+      defaultStretch: OVAL_CENTER_DEFAULT_STRETCH,
+      item,
+    });
+  }, [cfg.cx, spec.shape, spec.taxNumber, spec.ovalCenter, stampInkColor, stampFontFamily]);
+
+  // 椭圆章·下部横排文字（发票专用章）：水平居中于椭圆下部，内容默认“发票专用章”
+  const ovalFooterText = useMemo(() => {
+    if (spec.shape !== "oval") return null;
+    const item = spec.ovalFooter ?? {};
+    if (item.enabled === false) return null;
+    const text = (item.text ?? OVAL_FOOTER_DEFAULT_TEXT).replace(/\s+/g, "");
+    if (!text) return null;
+    const y = item.y ?? OVAL_FOOTER_DEFAULT_Y;
+    return renderOvalHLine({
+      key: "oval_footer",
+      text,
+      cx: cfg.cx,
+      y,
+      fill: stampInkColor,
+      fontFamily: stampFontFamily,
+      fontWeight: 700,
+      baseFontSize: 25,
+      minFontSize: 10,
+      maxWidth: 170,
+      defaultStretch: OVAL_FOOTER_DEFAULT_STRETCH,
+      item,
+    });
+  }, [cfg.cx, spec.shape, spec.ovalFooter, stampInkColor, stampFontFamily]);
+
   const squareCompanyLines = useMemo(() => {
     if (spec.shape !== "square") return null;
     const [line1, line2] = splitSquareCompanyName(topText);
@@ -506,30 +928,31 @@ const StampPreview = (props: StampPreviewProps, ref: ForwardedRef<SVGSVGElement>
   const squareTextLayout = useMemo(() => {
     if (spec.shape !== "square") return null;
     const maxCompanyWidth = SQUARE_LAYOUT.innerFrame.width - 26;
+    const applySize = (value: number) => clamp(value * topTextSizeScale, 8, 72);
     return {
-      line1FontSize: fitTextToWidth({
+      line1FontSize: applySize(fitTextToWidth({
         text: squareCompanyLines?.line1 || "",
         baseFontSize: SQUARE_LAYOUT.companyFontSize,
         minFontSize: 27,
         maxWidth: maxCompanyWidth,
         letterSpacing: SQUARE_LAYOUT.companyLetterSpacing,
-      }),
-      line2FontSize: fitTextToWidth({
+      })),
+      line2FontSize: applySize(fitTextToWidth({
         text: squareCompanyLines?.line2 || "",
         baseFontSize: SQUARE_LAYOUT.companyFontSize,
         minFontSize: 27,
         maxWidth: maxCompanyWidth,
         letterSpacing: SQUARE_LAYOUT.companyLetterSpacing,
-      }),
-      subtitleFontSize: fitTextToWidth({
+      })),
+      subtitleFontSize: applySize(fitTextToWidth({
         text: squareSubtitle,
         baseFontSize: SQUARE_LAYOUT.subtitleFontSize,
         minFontSize: 28,
         maxWidth: SQUARE_LAYOUT.innerFrame.width - 56,
         letterSpacing: SQUARE_LAYOUT.subtitleLetterSpacing,
-      }),
+      })),
     };
-  }, [spec.shape, squareCompanyLines, squareSubtitle]);
+  }, [spec.shape, squareCompanyLines, squareSubtitle, topTextSizeScale]);
 
   const squareDigits = useMemo(() => {
     if (spec.shape !== "square") return null;
@@ -556,27 +979,128 @@ const StampPreview = (props: StampPreviewProps, ref: ForwardedRef<SVGSVGElement>
   }, [spec.shape, spec.stampNumber, stampInkColor]);
 
   const topChars = useMemo(() => {
+    if (spec.shape === "oval") {
+      // 椭圆章：公司名沿顶部椭圆弧按弧长均分（参照圆形逐字符模式）。
+      // 字号只跟“基准跨度”有关；排布半径随字号自适应内缩，文字外缘到外框的缝隙恒定；
+      // 倾斜角 = 相对弧心角 × 自适应系数（随字数/字距决定跨度，两端不超过 maxEndTiltDeg）。
+      const ovalChars = Array.from(topText);
+      const ovalCount = ovalChars.length;
+      if (ovalCount === 0) return null;
+      const ovalLayout = OVAL_LAYOUT.topText;
+      const ovalBaseRtx = OVAL_LAYOUT.ringRx * ovalLayout.rxRatio;
+      const ovalBaseRty = OVAL_LAYOUT.ringRy * ovalLayout.ryRatio;
+      const ovalBaseFontSize = OVAL_LAYOUT.ringRx * ovalLayout.fontSizeRatio;
+      const { spanDeg: ovalSpanDeg, fontSpanDeg: ovalFontSpanDeg } = computeOvalArcSpan({
+        count: ovalCount,
+        baseStepDeg: ovalLayout.baseStepDeg,
+        maxSpanDeg: ovalLayout.maxSpanDeg,
+        spacingScale: ovalTopSpacingScale,
+        fontStepDeg: ovalLayout.fontStepDeg,
+      });
+      // 字号只跟“基准跨度”有关，字距滑块只改变字符分布，不再把字撑大
+      const ovalFontPlacement = ovalCount === 1
+        ? { positions: [] as Array<{ x: number; y: number; rot: number }>, total: 0 }
+        : placeEllipseArcChars({
+            cx: cfg.cx,
+            cy: cfg.cy,
+            rx: ovalBaseRtx,
+            ry: ovalBaseRty,
+            startDeg: ovalLayout.centerDeg - ovalFontSpanDeg / 2,
+            endDeg: ovalLayout.centerDeg + ovalFontSpanDeg / 2,
+            direction: ovalLayout.direction,
+            count: ovalCount,
+          });
+      const ovalFitted = ovalFontPlacement.total > 0 ? ovalFontPlacement.total / (ovalCount * 0.9) : ovalBaseFontSize;
+      const ovalFontSize = clamp(
+        Math.min(ovalFitted, ovalBaseFontSize) * topTextSizeScale,
+        8,
+        72,
+      );
+      // 智能缝隙：按字符“旋转外接圆半径”内缩排布半径，字号/宽窄/高矮/字距/字数怎么调，
+      // 文字外缘到椭圆外框内侧都保留固定缝隙，不会贴边或重叠。
+      const innerRx = OVAL_LAYOUT.ringRx - OVAL_LAYOUT.ringStrokeWidth / 2;
+      const innerRy = OVAL_LAYOUT.ringRy - OVAL_LAYOUT.ringStrokeWidth / 2;
+      const minRtx = 40;
+      const minRty = 24;
+      const charRadiusRatio = Math.hypot(0.92 * topTextWidthScale, 1.18 * topTextHeightScale);
+      const maxCharRadius = Math.min(innerRx - OVAL_TOP_TEXT_RING_GAP - minRtx, innerRy - OVAL_TOP_TEXT_RING_GAP - minRty);
+      const maxFontByGap = (2 * maxCharRadius) / charRadiusRatio;
+      const safeFontSize = Math.min(ovalFontSize, maxFontByGap);
+      const charRadius = (safeFontSize * charRadiusRatio) / 2;
+      const ovalRtx = Math.max(innerRx - OVAL_TOP_TEXT_RING_GAP - charRadius, minRtx);
+      const ovalRty = Math.max(innerRy - OVAL_TOP_TEXT_RING_GAP - charRadius, minRty);
+      const ovalPlacement = ovalCount === 1
+        ? {
+            positions: [{
+              x: cfg.cx + ovalRtx * Math.cos((ovalLayout.centerDeg * Math.PI) / 180),
+              y: cfg.cy + ovalRty * Math.sin((ovalLayout.centerDeg * Math.PI) / 180),
+              rot: 0,
+            }],
+            total: 0,
+          }
+        : placeEllipseArcChars({
+            cx: cfg.cx,
+            cy: cfg.cy,
+            rx: ovalRtx,
+            ry: ovalRty,
+            startDeg: ovalLayout.centerDeg - ovalSpanDeg / 2,
+            endDeg: ovalLayout.centerDeg + ovalSpanDeg / 2,
+            direction: ovalLayout.direction,
+            count: ovalCount,
+            tiltFactor: ovalLayout.tiltScale,
+            tiltMode: "center",
+            tiltCenterDeg: ovalLayout.centerDeg,
+          });
+      return ovalChars.map((ch, idx) => {
+        const p = ovalPlacement.positions[idx];
+        if (!p) return null;
+        return (
+          <text
+            key={`oval_top_${idx}_${ch}`}
+            x={p.x}
+            y={p.y}
+            fill={stampInkColor}
+            stroke={stampInkColor}
+            strokeWidth={0.9}
+            paintOrder="stroke"
+            fontSize={safeFontSize}
+            fontFamily={stampFontFamily}
+            fontWeight={ovalLayout.fontWeight}
+            textAnchor="middle"
+            dominantBaseline="middle"
+            transform={`rotate(${p.rot.toFixed(2)} ${p.x.toFixed(2)} ${p.y.toFixed(2)}) translate(${p.x.toFixed(2)}, ${p.y.toFixed(2)}) scale(${(0.92 * topTextWidthScale).toFixed(3)}, ${(1.18 * topTextHeightScale).toFixed(3)}) translate(${-p.x.toFixed(2)}, ${-p.y.toFixed(2)})`}
+          >
+            {ch}
+          </text>
+        );
+      });
+    }
     if (spec.shape !== "circle") return null;
     const chars = Array.from(topText);
     const count = chars.length;
     if (count === 0) return null;
 
     const layout = CIRCLE_LAYOUT.topText;
-    const r = CIRCLE_LAYOUT.ringOuterR * layout.radiusRatio;
-    const baseFontSize = CIRCLE_LAYOUT.ringOuterR * layout.fontSizeRatio;
+    const baseR = CIRCLE_LAYOUT.ringOuterR;
+    const r = baseR * layout.radiusRatio;
+    const baseFontSize = baseR * layout.fontSizeRatio;
     const spanDeg = getArcSpanDeg(layout.startDeg, layout.endDeg, layout.direction);
     const arcLen = r * ((spanDeg * Math.PI) / 180);
     const fittedFontSize = arcLen / (count * 1.06);
-    const fontSize = clamp(fittedFontSize, baseFontSize * 0.68, baseFontSize);
-    const angles = buildAngleSeries({
-      startDeg: layout.startDeg,
-      endDeg: layout.endDeg,
-      count,
-      direction: layout.direction,
-    });
+    // 字号：在原有自适应结果上乘用户缩放，保证 100% 时与默认渲染完全一致
+    const fontSize = clamp(
+      clamp(fittedFontSize, baseFontSize * 0.68, baseFontSize) * topTextSizeScale,
+      6,
+      72,
+    );
+    // 字距：围绕圆弧中心角度缩放字符间的角度步长（100% 时等同原先均布）
+    const directionSign = layout.direction === "ccw" ? 1 : -1;
+    const centerDeg = normalizeDeg(layout.startDeg + (directionSign * spanDeg) / 2);
+    const baseStep = count > 1 ? (directionSign * spanDeg) / (count - 1) : 0;
+    const step = baseStep * topTextSpacingScale;
 
     return chars.map((ch, idx) => {
-      const ang = angles[idx] ?? normalizeDeg(layout.startDeg);
+      const ang = normalizeDeg(centerDeg + (idx - (count - 1) / 2) * step);
       const p = pointOnCircle(cfg.cx, cfg.cy, r, ang);
       const rot = ang + 90;
       return (
@@ -586,28 +1110,184 @@ const StampPreview = (props: StampPreviewProps, ref: ForwardedRef<SVGSVGElement>
           y={p.y}
           fill={stampInkColor}
           fontSize={fontSize}
-          fontFamily="var(--stamp-text-font, var(--stamp-font))"
+          fontFamily={stampFontFamily}
           fontWeight={layout.fontWeight}
           textAnchor="middle"
           dominantBaseline="middle"
-          transform={`rotate(${rot.toFixed(2)} ${p.x.toFixed(2)} ${p.y.toFixed(2)}) translate(${p.x.toFixed(2)}, ${p.y.toFixed(2)}) scale(0.85, 1.18) translate(${-p.x.toFixed(2)}, ${-p.y.toFixed(2)})`}
+          transform={`rotate(${rot.toFixed(2)} ${p.x.toFixed(2)} ${p.y.toFixed(2)}) translate(${p.x.toFixed(2)}, ${p.y.toFixed(2)}) scale(${(0.85 * topTextWidthScale).toFixed(3)}, ${(1.18 * topTextHeightScale).toFixed(3)}) translate(${-p.x.toFixed(2)}, ${-p.y.toFixed(2)})`}
         >
           {ch}
         </text>
       );
     });
-  }, [cfg.cx, cfg.cy, spec.shape, stampInkColor, topText]);
+  }, [cfg.cx, cfg.cy, spec.shape, stampInkColor, stampFontFamily, topText, topTextSizeScale, topTextSpacingScale, ovalTopSpacingScale, topTextWidthScale, topTextHeightScale]);
+
+  // 方形章 / 法人章：公司名横排。超过 8 字时均拆两行（与底部数字合计三行文字），字号按行宽自适应
+  const rectCompanyLines = useMemo(() => {
+    if (spec.shape !== "rect" && spec.shape !== "legal") return null;
+    // 三行独立文字：逐行启用、参数逐行独立（大小/字距/宽窄/高矮/高度位置互不影响）
+    const lines = normalizeRectLines(spec.rectLines, spec.companyName);
+    // 法人章（正方形）比方形章（长方形）可用宽度略小，这里统一使用方形的 textMaxWidth 逻辑
+    const textMaxWidth = spec.shape === "legal" ? 150 : RECT_LAYOUT.textMaxWidth;
+
+    return lines.map((item, idx) => {
+      const text = (item.text ?? "").replace(/\s+/g, "");
+      if (!item.enabled || !text) return null;
+      const count = Array.from(text).length;
+      const fittedFontSize = textMaxWidth / (count * 1.04);
+      const sizeScale = clamp(item.size ?? 100, 30, 500) / 100;
+      const fontSize = clamp(fittedFontSize, 12, 36) * sizeScale;
+      const widthScale = (item.width ?? 100) / 100;
+      const heightScale = (item.stretch ?? 100) / 100;
+      const spacingEm = (item.spacing ?? 100) / 100 - 1;
+      const spacingPx = fontSize * spacingEm;
+      // 法人章的三行 Y 位置需要重新计算（200×200 视窗）
+      const legalLineY = [62, 100, 138];
+      const y = item.y ?? (spec.shape === "legal" ? legalLineY[idx] : RECT_LINE_DEFAULT_Y[idx]);
+      const xOffset = item.xOffset ?? 0;
+      return (
+        <text
+          key={`rect_line_${idx}`}
+          x={cfg.cx + xOffset + spacingPx / 2} // 补偿 letter-spacing 尾随空格 + 用户水平偏移
+          y={y}
+          fill={stampInkColor}
+          fontSize={fontSize}
+          fontFamily={getStampFontFamily(item.font)}
+          fontWeight="700"
+          letterSpacing={spacingPx.toFixed(2)}
+          textAnchor="middle"
+          dominantBaseline="middle"
+          transform={`translate(${cfg.cx + xOffset} ${y}) scale(${widthScale.toFixed(3)} ${heightScale.toFixed(3)}) translate(${-cfg.cx - xOffset} ${-y})`}
+        >
+          {text}
+        </text>
+      );
+    });
+  }, [cfg.cx, spec.shape, spec.rectLines, stampInkColor]);
 
   const bottomDigits = useMemo(() => {
-    if (spec.shape !== "circle") return null;
+    if (spec.shape !== "circle" && spec.shape !== "rect" && spec.shape !== "oval" && spec.shape !== "legal") return null;
     const digits = (spec.stampNumber || "").replace(/\D+/g, "");
     const chars = Array.from(digits);
     const count = chars.length;
     if (count === 0) return null;
 
+    if (spec.shape === "oval") {
+      // 椭圆章：底部编号沿下椭圆弧按弧长均分（静态布局，参照圆形弧排编号）
+      const ovalLayout = OVAL_LAYOUT.bottomDigits;
+      const ovalRtx = OVAL_LAYOUT.ringRx * ovalLayout.rxRatio;
+      const ovalRty = OVAL_LAYOUT.ringRy * ovalLayout.ryRatio;
+      const ovalBaseFontSize = OVAL_LAYOUT.ringRx * ovalLayout.fontSizeRatio;
+      const sizeScale = clamp(spec.bottomDigitsSize ?? 100, 30, 130) / 100;
+      const widthScale = clamp(spec.bottomDigitsWidth ?? 100, 50, 160) / 100;
+      const heightScale = clamp(spec.bottomDigitsStretch ?? 100, 80, 160) / 100;
+      const spacingScale = clamp(1 + (spec.bottomDigitsSpacing ?? 0) / 10, 0.1, 4);
+      const yOffset = clamp(spec.bottomDigitsY ?? 0, -24, 24);
+      const { spanDeg, fontSpanDeg } = computeOvalArcSpan({
+        count,
+        baseStepDeg: ovalLayout.baseStepDeg,
+        maxSpanDeg: ovalLayout.maxSpanDeg,
+        spacingScale,
+      });
+      const ovalPlacement = count === 1
+        ? {
+            positions: [{
+              x: cfg.cx,
+              y: cfg.cy + yOffset + ovalRty,
+              rot: 0,
+            }],
+            total: 0,
+          }
+        : placeEllipseArcChars({
+            cx: cfg.cx,
+            cy: cfg.cy + yOffset,
+            rx: ovalRtx,
+            ry: ovalRty,
+            startDeg: ovalLayout.centerDeg + spanDeg / 2,
+            endDeg: ovalLayout.centerDeg - spanDeg / 2,
+            direction: ovalLayout.direction,
+            count,
+            inward: true,
+            tiltFactor: ovalLayout.tiltFactor,
+          });
+      const ovalFontPlacement = count === 1
+        ? ovalPlacement
+        : placeEllipseArcChars({
+            cx: cfg.cx,
+            cy: cfg.cy + yOffset,
+            rx: ovalRtx,
+            ry: ovalRty,
+            startDeg: ovalLayout.centerDeg + fontSpanDeg / 2,
+            endDeg: ovalLayout.centerDeg - fontSpanDeg / 2,
+            direction: ovalLayout.direction,
+            count,
+            inward: true,
+            tiltFactor: ovalLayout.tiltFactor,
+          });
+      const ovalFitted = ovalFontPlacement.total > 0 ? ovalFontPlacement.total / (count * 0.66) : ovalBaseFontSize;
+      const ovalFontSize = clamp(clamp(ovalFitted, ovalBaseFontSize * 0.72, ovalBaseFontSize) * sizeScale, 4, 40);
+      const digitFontFamily = spec.textFont ? stampFontFamily : "var(--stamp-digit-font, var(--stamp-font))";
+      return chars.map((ch, idx) => {
+        const p = ovalPlacement.positions[idx];
+        if (!p) return null;
+        return (
+          <text
+            key={`oval_digit_${idx}`}
+            x={p.x}
+            y={p.y}
+            fill={stampInkColor}
+            stroke={stampInkColor}
+            strokeWidth={0.5}
+            paintOrder="stroke"
+            fontSize={ovalFontSize}
+            fontFamily={digitFontFamily}
+            fontWeight={ovalLayout.fontWeight}
+            textAnchor="middle"
+            dominantBaseline="middle"
+            transform={`rotate(${p.rot.toFixed(2)} ${p.x.toFixed(2)} ${p.y.toFixed(2)}) translate(${p.x.toFixed(2)}, ${p.y.toFixed(2)}) scale(${widthScale.toFixed(3)}, ${heightScale.toFixed(3)}) translate(${-p.x.toFixed(2)}, ${-p.y.toFixed(2)})`}
+            opacity="0.92"
+          >
+            {ch}
+          </text>
+        );
+      });
+    }
+
+    if (spec.shape === "rect" || spec.shape === "legal") {
+      // 方形章 / 法人章：底部数字横排（支持大小/字距/宽窄/高矮调整）
+      const isLegal = spec.shape === "legal";
+      const textMaxWidth = isLegal ? 150 : RECT_LAYOUT.textMaxWidth;
+      const defaultY = isLegal ? 168 : RECT_DIGITS_DEFAULT_Y;
+      const sizeScale = clamp(spec.bottomDigitsSize ?? 100, 30, 130) / 100;
+      const fittedFontSize = textMaxWidth / (count * 0.62);
+      const fontSize = clamp(fittedFontSize, 7, RECT_LAYOUT.digitsBaseFontSize) * sizeScale;
+      const y = spec.bottomDigitsY ?? defaultY;
+      const widthScale = (spec.bottomDigitsWidth ?? 100) / 100;
+      const heightScale = (spec.bottomDigitsStretch ?? 100) / 100;
+      const digitSpacing = spec.bottomDigitsSpacing ?? 0;
+      return (
+        <text
+          x={cfg.cx + digitSpacing / 2} // 同三行文字：补偿尾随字距，保持可见数字居中
+          y={y}
+          fill={stampInkColor}
+          fontSize={fontSize}
+          fontFamily={getStampFontFamily(spec.bottomDigitsFont)}
+          fontWeight="600"
+          letterSpacing={digitSpacing}
+          textAnchor="middle"
+          dominantBaseline="middle"
+          opacity="0.95"
+          transform={`translate(${cfg.cx} ${y}) scale(${widthScale.toFixed(3)} ${heightScale.toFixed(3)}) translate(${-cfg.cx} ${-y})`}
+        >
+          {digits}
+        </text>
+      );
+    }
+
     const layout = CIRCLE_LAYOUT.bottomDigits;
-    const r = CIRCLE_LAYOUT.ringOuterR * layout.radiusRatio;
-    const baseFontSize = CIRCLE_LAYOUT.ringOuterR * layout.fontSizeRatio;
+    const baseR = CIRCLE_LAYOUT.ringOuterR;
+    const r = baseR * layout.radiusRatio;
+    const baseFontSize = baseR * layout.fontSizeRatio;
     const spanDeg = getArcSpanDeg(layout.startDeg, layout.endDeg, layout.direction);
     const arcLen = r * ((spanDeg * Math.PI) / 180);
     const fittedFontSize = arcLen / (count * 0.72);
@@ -630,7 +1310,7 @@ const StampPreview = (props: StampPreviewProps, ref: ForwardedRef<SVGSVGElement>
           y={p.y}
           fill={stampInkColor}
           fontSize={fontSize}
-          fontFamily="var(--stamp-digit-font, var(--stamp-font))"
+          fontFamily={spec.textFont ? stampFontFamily : "var(--stamp-digit-font, var(--stamp-font))"}
           fontWeight={layout.fontWeight}
           textAnchor="middle"
           dominantBaseline="middle"
@@ -641,10 +1321,52 @@ const StampPreview = (props: StampPreviewProps, ref: ForwardedRef<SVGSVGElement>
         </text>
       );
     });
-  }, [cfg.cx, cfg.cy, spec.shape, spec.stampNumber, stampInkColor]);
+  }, [cfg.cx, cfg.cy, spec.shape, spec.stampNumber, spec.bottomDigitsSize, spec.bottomDigitsSpacing, spec.bottomDigitsWidth, spec.bottomDigitsStretch, spec.bottomDigitsY, spec.bottomDigitsFont, stampInkColor, stampFontFamily]);
+
+  const bottomCustomTexts = useMemo(() => {
+    if (spec.shape !== "circle") return null;
+    const items = (spec.bottomTexts || []).filter((item) => item?.enabled && (item.text || "").trim());
+    if (items.length === 0) return null;
+
+    const layout = CIRCLE_LAYOUT.bottomText;
+    return items.map((item, idx) => {
+      const text = (item.text || "").trim();
+      const sizeScale = clamp(item.size ?? 100, 30, 130) / 100;
+      const cy = clamp(item.y ?? layout.cy, 128, 182);
+      const letterSpacing = clamp(item.spacing ?? layout.letterSpacing, -10, 10);
+      const widthScale = clamp(item.width ?? 100, 50, 160) / 100;
+      const heightScale = clamp(item.stretch ?? 110, 80, 160) / 100;
+      const fittedFontSize = fitTextToWidth({
+        text,
+        baseFontSize: layout.baseFontSize,
+        minFontSize: layout.minFontSize,
+        maxWidth: layout.maxWidth,
+        letterSpacing,
+      });
+      const fontSize = clamp(fittedFontSize * sizeScale, 4, 26);
+
+      return (
+        <text
+          key={`bottom_text_${idx}`}
+          x={cfg.cx}
+          y={cy}
+          fill={stampInkColor}
+          fontSize={fontSize}
+          fontFamily={stampFontFamily}
+          fontWeight={layout.fontWeight}
+          letterSpacing={letterSpacing}
+          textAnchor="middle"
+          dominantBaseline="middle"
+          transform={`translate(${cfg.cx}, ${cy}) scale(${(0.94 * widthScale).toFixed(3)}, ${heightScale.toFixed(3)}) translate(${-cfg.cx}, ${-cy})`}
+        >
+          {text}
+        </text>
+      );
+    });
+  }, [cfg.cx, spec.shape, spec.bottomTexts, stampInkColor, stampFontFamily]);
 
   const ringScratches = useMemo(() => {
-    if (spec.shape !== "circle") return null;
+    if (spec.shape !== "circle" || scratchSeed == null) return null;
     const seed = hashString(`scratch:${scratchSeed}:${spec.shape}`);
     const rand = mulberry32(seed);
     const count = isThumbnailQuality ? 2 : 3;
@@ -715,6 +1437,41 @@ const StampPreview = (props: StampPreviewProps, ref: ForwardedRef<SVGSVGElement>
       );
     });
   }, [cfg.cx, cfg.cy, isThumbnailQuality, scratchSeed, spec.shape]);
+
+  // 手画防伪线：与随机防伪印走同一遮罩（黑色 stroke = 从印章上抠掉）；圆形/方形均生效
+  const customStrokePaths = useMemo(() => {
+    if (!customStrokes || customStrokes.length === 0) return null;
+    return customStrokes.map((stroke, idx) => (
+      <path
+        key={`custom_stroke_${idx}`}
+        d={stroke.d}
+        stroke="black"
+        strokeWidth={stroke.width}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+      />
+    ));
+  }, [customStrokes]);
+
+  // 遮罩内容画在“引用它的元素”的局部坐标系（套着内容组的 sy/rotate 变换），
+  // 而手画线坐标是 viewBox 空间，必须先反变换，否则方形页（scale(1, sy)）的落点会向章心偏移
+  const scratchSpaceTransform = useMemo(() => {
+    if (spec.shape === "rect") {
+      const sy = RECT_LAYOUT.baseScale * ((spec.overallHeight ?? 100) / 100);
+      return `translate(${cfg.cx} ${cfg.cy}) scale(1 ${(1 / sy).toFixed(5)}) translate(${-cfg.cx} ${-cfg.cy})`;
+    }
+    if (spec.shape === "legal") {
+      // 法人章固定正方形 sy=1，恒等变换，无需反变换
+      return undefined;
+    }
+    // 圆形页外变换为 rotate（当前 0° = 恒等），保留对称以防将来启用旋转
+    const deg = CIRCLE_LAYOUT.rotateDeg;
+    if (spec.shape === "circle" && deg !== 0) {
+      return `rotate(${(-deg).toFixed(3)} ${cfg.cx} ${cfg.cy})`;
+    }
+    return undefined;
+  }, [cfg.cx, cfg.cy, spec.shape, spec.overallHeight]);
 
   // Rubber stamps rarely transfer ink as a perfectly solid shape. Keep the
   // wear as SVG geometry so preview and exported SVG/PNG stay identical.
@@ -867,8 +1624,8 @@ const StampPreview = (props: StampPreviewProps, ref: ForwardedRef<SVGSVGElement>
         rotate = angle + 90 + (rand() - 0.5) * 30;
       } else if (spec.shape === "oval") {
         const angle = rand() * Math.PI * 2;
-        cx = cfg.cx + Math.cos(angle) * (112 + (rand() - 0.5) * 3.8);
-        cy = cfg.cy + Math.sin(angle) * (84 + (rand() - 0.5) * 3.8);
+        cx = cfg.cx + Math.cos(angle) * (OVAL_LAYOUT.ringRx + (rand() - 0.5) * 3.8);
+        cy = cfg.cy + Math.sin(angle) * (OVAL_LAYOUT.ringRy + (rand() - 0.5) * 3.8);
         rotate = (angle * 180) / Math.PI + 90 + (rand() - 0.5) * 28;
       } else {
         const side = Math.floor(rand() * 4);
@@ -961,25 +1718,54 @@ const StampPreview = (props: StampPreviewProps, ref: ForwardedRef<SVGSVGElement>
         <path id={`stamp_bottom_arc_${uid}`} d={bottomArcPath} />
         <mask id={`stamp_ring_mask_${uid}`} maskUnits="userSpaceOnUse" x="0" y="0" width={cfg.width} height={cfg.height}>
           <rect x="0" y="0" width={cfg.width} height={cfg.height} fill="black" />
-          <circle
-            cx={cfg.cx}
-            cy={cfg.cy}
-            r={CIRCLE_LAYOUT.ringOuterR - CIRCLE_LAYOUT.ringStrokeWidth * 0.5 - 1.5}
-            fill="white"
-          />
-          <circle
-            cx={cfg.cx}
-            cy={cfg.cy}
-            r={CIRCLE_LAYOUT.ringOuterR}
-            stroke="white"
-            strokeWidth={CIRCLE_LAYOUT.ringStrokeWidth + 4}
-            fill="none"
-          />
+          {spec.shape === "oval" ? (
+            <ellipse
+              cx={cfg.cx}
+              cy={cfg.cy}
+              rx={OVAL_LAYOUT.ringRx - OVAL_LAYOUT.ringStrokeWidth * 0.5 - 1.5}
+              ry={OVAL_LAYOUT.ringRy - OVAL_LAYOUT.ringStrokeWidth * 0.5 - 1.5}
+              fill="white"
+            />
+          ) : (
+            <circle
+              cx={cfg.cx}
+              cy={cfg.cy}
+              r={CIRCLE_LAYOUT.ringOuterR - CIRCLE_LAYOUT.ringStrokeWidth * 0.5 - 1.5}
+              fill="white"
+            />
+          )}
+          {spec.shape === "oval" ? (
+            <ellipse
+              cx={cfg.cx}
+              cy={cfg.cy}
+              rx={OVAL_LAYOUT.ringRx}
+              ry={OVAL_LAYOUT.ringRy}
+              stroke="white"
+              strokeWidth={OVAL_LAYOUT.ringStrokeWidth + 4}
+              fill="none"
+            />
+          ) : (
+            <circle
+              cx={cfg.cx}
+              cy={cfg.cy}
+              r={CIRCLE_LAYOUT.ringOuterR}
+              stroke="white"
+              strokeWidth={CIRCLE_LAYOUT.ringStrokeWidth + 4}
+              fill="none"
+            />
+          )}
           <path d={bottomArcPath} stroke="black" strokeWidth={18} strokeLinecap="round" fill="none" />
         </mask>
         <mask id={`stamp_scratch_cut_mask_${uid}`} maskUnits="userSpaceOnUse" x="0" y="0" width={cfg.width} height={cfg.height}>
           <rect x="0" y="0" width={cfg.width} height={cfg.height} fill="white" />
-          <g mask={`url(#stamp_ring_mask_${uid})`}>{ringScratches}</g>
+          {spec.shape === "circle" || spec.shape === "oval" ? (
+            <g mask={`url(#stamp_ring_mask_${uid})`} transform={scratchSpaceTransform}>
+              {ringScratches}
+              {customStrokePaths}
+            </g>
+          ) : (
+            <g transform={scratchSpaceTransform}>{customStrokePaths}</g>
+          )}
         </mask>
         <mask id={`stamp_distress_mask_${uid}`} maskUnits="userSpaceOnUse" x="0" y="0" width={cfg.width} height={cfg.height}>
           {spec.distressed ? (
@@ -997,20 +1783,29 @@ const StampPreview = (props: StampPreviewProps, ref: ForwardedRef<SVGSVGElement>
 
       <g
         opacity={spec.distressed ? "0.92" : "0.92"}
-        transform={spec.shape === "circle" ? `rotate(${CIRCLE_LAYOUT.rotateDeg} ${cfg.cx} ${cfg.cy})` : undefined}
+        transform={
+          spec.shape === "circle"
+            ? `rotate(${CIRCLE_LAYOUT.rotateDeg} ${cfg.cx} ${cfg.cy})`
+            : spec.shape === "rect"
+              ? `translate(${cfg.cx} ${cfg.cy}) scale(1 ${(RECT_LAYOUT.baseScale * ((spec.overallHeight ?? 100) / 100)).toFixed(4)}) translate(${-cfg.cx} ${-cfg.cy})`
+              : undefined
+        }
         mask={spec.distressed ? `url(#stamp_distress_mask_${uid})` : undefined}
       >
-        {spec.shape === "circle" ? (
+        {spec.shape === "circle" || spec.shape === "oval" ? (
           <g mask={`url(#stamp_scratch_cut_mask_${uid})`}>
             {shapeOutline}
             {topChars}
           </g>
         ) : (
-          shapeOutline
+          <g mask={`url(#stamp_scratch_cut_mask_${uid})`}>
+            {shapeOutline}
+            {rectCompanyLines}
+          </g>
         )}
 
-        {spec.shape === "circle" ? null : spec.shape === "square" ? (
-          <g transform={`translate(${cfg.cx}, 0) scale(0.85, 1.18) translate(${-cfg.cx}, 0)`}>
+        {spec.shape === "circle" || spec.shape === "rect" || spec.shape === "oval" || spec.shape === "legal" ? null : spec.shape === "square" ? (
+          <g transform={`translate(${cfg.cx}, 0) scale(${(0.85 * topTextWidthScale).toFixed(3)}, ${(1.18 * topTextHeightScale).toFixed(3)}) translate(${-cfg.cx}, 0)`}>
             <text
               x={cfg.cx}
               y={SQUARE_LAYOUT.companyLine1Y}
@@ -1018,7 +1813,7 @@ const StampPreview = (props: StampPreviewProps, ref: ForwardedRef<SVGSVGElement>
               fontSize={squareTextLayout?.line1FontSize ?? SQUARE_LAYOUT.companyFontSize}
               fontFamily="var(--stamp-text-font, var(--stamp-font))"
               letterSpacing={SQUARE_LAYOUT.companyLetterSpacing}
-              textLength={SQUARE_LAYOUT.companyTextWidth}
+              textLength={SQUARE_LAYOUT.companyTextWidth * topTextSpacingScale}
               lengthAdjust="spacing"
               textAnchor="middle"
               dominantBaseline="middle"
@@ -1033,7 +1828,7 @@ const StampPreview = (props: StampPreviewProps, ref: ForwardedRef<SVGSVGElement>
                 fontSize={squareTextLayout?.line2FontSize ?? SQUARE_LAYOUT.companyFontSize}
                 fontFamily="var(--stamp-text-font, var(--stamp-font))"
                 letterSpacing={SQUARE_LAYOUT.companyLetterSpacing}
-                textLength={SQUARE_LAYOUT.companyTextWidth}
+                textLength={SQUARE_LAYOUT.companyTextWidth * topTextSpacingScale}
                 lengthAdjust="spacing"
                 textAnchor="middle"
                 dominantBaseline="middle"
@@ -1048,7 +1843,7 @@ const StampPreview = (props: StampPreviewProps, ref: ForwardedRef<SVGSVGElement>
               fontSize={squareTextLayout?.subtitleFontSize ?? SQUARE_LAYOUT.subtitleFontSize}
               fontFamily="var(--stamp-text-font, var(--stamp-font))"
               letterSpacing={Array.from(squareSubtitle).length <= 2 ? 2.5 : SQUARE_LAYOUT.subtitleLetterSpacing}
-              textLength={SQUARE_LAYOUT.subtitleTextWidth}
+              textLength={SQUARE_LAYOUT.subtitleTextWidth * topTextSpacingScale}
               lengthAdjust="spacing"
               textAnchor="middle"
               dominantBaseline="middle"
@@ -1059,10 +1854,11 @@ const StampPreview = (props: StampPreviewProps, ref: ForwardedRef<SVGSVGElement>
         ) : (
           <text
             fill={stampInkColor}
-            fontSize={spec.shape === "oval" ? "15" : "13.6"}
+            fontSize={(15 * topTextSizeScale).toFixed(2)}
             fontFamily="var(--stamp-font)"
             fontWeight="700"
-            letterSpacing={spec.shape === "oval" ? "1.2" : "0.2"}
+            letterSpacing={(1.2 * topTextSpacingScale).toFixed(2)}
+            transform={`translate(${cfg.cx} ${cfg.cy}) scale(${topTextWidthScale.toFixed(3)} ${topTextHeightScale.toFixed(3)}) translate(${-cfg.cx} ${-cfg.cy})`}
           >
             <textPath href={`#stamp_top_arc_${uid}`} startOffset="50%" textAnchor="middle">
               {topText}
@@ -1072,8 +1868,15 @@ const StampPreview = (props: StampPreviewProps, ref: ForwardedRef<SVGSVGElement>
 
         {centerMark}
 
-        {spec.shape === "circle" ? (
-          bottomDigits
+        {spec.shape === "oval" ? (
+          <>
+            {ovalCenterText}
+            {ovalFooterText}
+          </>
+        ) : null}
+
+        {spec.shape === "circle" || spec.shape === "rect" || spec.shape === "oval" || spec.shape === "legal" ? (
+          bottomCustomTexts ?? bottomDigits
         ) : spec.shape === "square" ? (
           squareDigits
         ) : (

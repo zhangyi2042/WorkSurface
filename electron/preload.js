@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 移动文件到目标文件夹
   moveFile: (sourcePath, targetDir) => ipcRenderer.invoke('move-file', { sourcePath, targetDir }),
   fetchVllmModels: (vllmUrl) => ipcRenderer.invoke('fetch-vllm-models', vllmUrl),
+  getAppVersion: () => ipcRenderer.invoke('get-app-version'),
   // 保存设置
   saveSettings: (settings) => ipcRenderer.invoke('save-settings', settings),
   // 加载设置

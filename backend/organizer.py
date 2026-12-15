@@ -6,7 +6,8 @@ from pathlib import Path
 from typing import List, Dict, Any
 import httpx
 
-from document import DEFAULT_VLLM_URL, _resolve_model_id, apply_reasoning_depth_settings
+from shared_vllm import DEFAULT_VLLM_URL, resolve_model_id as _resolve_model_id
+from reasoning_utils import apply_reasoning_depth_settings
 
 # 设置标准输出编码为 UTF-8（解决 Windows 控制台 GBK 编码问题）
 if sys.platform == 'win32':

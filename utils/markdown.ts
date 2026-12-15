@@ -1,6 +1,7 @@
 import MarkdownIt from "markdown-it";
 import markdownItFootnote from "markdown-it-footnote";
 import markdownItTaskLists from "markdown-it-task-lists";
+import { RELEASE_RUNTIME } from "../lib/releaseManifest";
 
 let markdownInstance: any = null;
 const seenHeadingIds = new Map<string, number>();
@@ -62,6 +63,23 @@ const applyPlugins = (md: any) => {
   const defaultTableClose =
     md.renderer.rules.table_close ??
     ((tokens: any, idx: any, options: any, _env: any, self: any) => self.renderToken(tokens, idx, options));
+  const defaultImage =
+    md.renderer.rules.image ??
+    ((tokens: any, idx: any, options: any, _env: any, self: any) => self.renderToken(tokens, idx, options));
+
+  // 站内相对路径（/uploads/...、/generated-media/... 等工具产物 URL）拼上后端 API origin，
+  // 否则图片会被解析到前端 dev server 导致破图
+  md.renderer.rules.image = (tokens: any, idx: any, options: any, env: any, self: any) => {
+    const token = tokens[idx];
+    const srcIndex = token.attrIndex("src");
+    if (srcIndex >= 0) {
+      const src = String(token.attrs[srcIndex][1] || "");
+      if (src.startsWith("/") && !src.startsWith("//")) {
+        token.attrs[srcIndex][1] = `${RELEASE_RUNTIME.apiBaseUrl}${src}`;
+      }
+    }
+    return defaultImage(tokens, idx, options, env, self);
+  };
 
   md.renderer.rules.fence = (tokens: any, idx: any, options: any, env: any, self: any) => {
     const token = tokens[idx];

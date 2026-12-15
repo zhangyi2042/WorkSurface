@@ -14,7 +14,7 @@ QUESTION_PREFIX_PATTERN = re.compile(
 OPTION_LINE_PATTERN = re.compile(r"^\s*[A-HＡ-Ｈ][、,，.．:：)\]）】]\s*")
 NOISE_LINE_PATTERN = re.compile(r"^\s*(第?\d+\s*(页|题)?|样本量|有效样本|占比|比例|报告统计)\s*$")
 CHART_PLACEHOLDER_PATTERN = re.compile(
-    r"(?:【/图表位置：.+?(?:/)?】|/图表位置：.+?/?|\[图表[:：]\s*.+?\])",
+    r"(?:【/\s*(?:\d+\s*[、,，.．:：)\]）】]\s*)?图表位置：.+?(?:/)?】|/\s*(?:\d+\s*[、,，.．:：)\]）】]\s*)?图表位置：.+?/?|\[图表[:：]\s*.+?\])",
     re.IGNORECASE,
 )
 QUESTION_OPTION_ROW_PATTERN = re.compile(r"^\s*\d+\s+(.+?)\s+(\d+)\s+([\d.]+)\s*$")

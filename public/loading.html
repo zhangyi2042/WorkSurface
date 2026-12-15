@@ -30,6 +30,7 @@
             width: 500px;
             height: 280px;
             text-align: center;
+            position: relative;
             animation: fadeIn 0.5s ease-in;
         }
 
@@ -51,6 +52,19 @@
             align-items: center;
             justify-content: center;
             margin-top: 50px;  /* -130px * 0.7 */
+        }
+
+        .version-label {
+            position: absolute;
+            left: 50%;
+            bottom: 18px;
+            transform: translateX(-50%);
+            font-size: 11px;
+            line-height: 1;
+            color: rgba(0, 0, 0, 0.78);
+            letter-spacing: 0.08em;
+            user-select: none;
+            text-shadow: 0 1px 4px rgba(255, 255, 255, 0.12);
         }
 
         /* 菱形到圆形动画 */
@@ -112,6 +126,7 @@
         <div class="logo-wrapper">
             <div class="logo-shape"></div>
         </div>
+        <div class="version-label" id="app-version">Version --</div>
     </div>
 
     <script>

@@ -60,14 +60,14 @@ const renderInlineContent = (content: string, keyPrefix: string): ReactNode[] =>
     if (part.startsWith("```") && part.endsWith("```")) {
       const codeContent = part.slice(3, -3).replace(/^[a-z]+\n/, "");
       return (
-        <pre key={`${keyPrefix}-code-${index}`} className="bg-black/40 rounded-lg p-3 my-2 overflow-x-auto text-sm font-mono">
+        <pre key={`${keyPrefix}-code-${index}`} className="chat-assistant-inline-code-block">
           <code>{codeContent}</code>
         </pre>
       );
     }
     if (part.startsWith("`") && part.endsWith("`")) {
       return (
-        <code key={`${keyPrefix}-inline-${index}`} className="bg-white/10 rounded px-1 py-0.5 text-sm font-mono">
+        <code key={`${keyPrefix}-inline-${index}`} className="chat-assistant-inline-code">
           {part.slice(1, -1)}
         </code>
       );

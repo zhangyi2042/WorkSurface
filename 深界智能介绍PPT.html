@@ -1,0 +1,1543 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>深界智能 DeepFrontier AI - 企业级本地AI部署方案介绍</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;700;900&display=swap');
+  
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+  }
+  
+  body {
+    font-family: 'Noto Sans SC', sans-serif;
+    background: #0a0a0a;
+    color: #ffffff;
+    overflow: hidden;
+  }
+  
+  .slide {
+    width: 1280px;
+    height: 720px;
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    padding: 60px 80px;
+    background: linear-gradient(135deg, #0a0e27 0%, #1a1a3e 50%, #0d1b2a 100%);
+  }
+  
+  /* 装饰背景 */
+  .slide::before {
+    content: '';
+    position: absolute;
+    top: -50%;
+    left: -50%;
+    width: 200%;
+    height: 200%;
+    background: radial-gradient(circle at 30% 40%, rgba(0, 123, 255, 0.08) 0%, transparent 50%),
+                radial-gradient(circle at 70% 60%, rgba(139, 92, 246, 0.06) 0%, transparent 50%);
+    pointer-events: none;
+  }
+  
+  .slide::after {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 3px;
+    background: linear-gradient(90deg, #007bff, #8b5cf6, #007bff);
+  }
+  
+  /* 页码 */
+  .page-number {
+    position: absolute;
+    bottom: 20px;
+    right: 40px;
+    font-size: 14px;
+    color: rgba(255,255,255,0.4);
+    font-weight: 300;
+  }
+  
+  /* Logo */
+  .logo {
+    position: absolute;
+    top: 30px;
+    left: 40px;
+    font-size: 18px;
+    font-weight: 500;
+    color: rgba(255,255,255,0.7);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  
+  .logo-icon {
+    width: 32px;
+    height: 32px;
+    background: linear-gradient(135deg, #007bff, #8b5cf6);
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 900;
+    font-size: 16px;
+  }
+  
+  /* 标题样式 */
+  .title {
+    font-size: 48px;
+    font-weight: 900;
+    background: linear-gradient(135deg, #ffffff 0%, #a8b4ff 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+    margin-bottom: 20px;
+    text-align: center;
+    line-height: 1.3;
+  }
+  
+  .subtitle {
+    font-size: 22px;
+    color: rgba(255,255,255,0.7);
+    margin-bottom: 40px;
+    text-align: center;
+    font-weight: 300;
+    line-height: 1.6;
+  }
+  
+  .section-title {
+    font-size: 36px;
+    font-weight: 700;
+    color: #ffffff;
+    margin-bottom: 40px;
+    text-align: center;
+    position: relative;
+    padding-bottom: 15px;
+  }
+  
+  .section-title::after {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 60px;
+    height: 3px;
+    background: linear-gradient(90deg, #007bff, #8b5cf6);
+    border-radius: 2px;
+  }
+  
+  /* 卡片样式 */
+  .card {
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 16px;
+    padding: 24px;
+    backdrop-filter: blur(10px);
+    transition: all 0.3s ease;
+  }
+  
+  .card:hover {
+    background: rgba(255,255,255,0.08);
+    border-color: rgba(0,123,255,0.3);
+    transform: translateY(-2px);
+  }
+  
+  .card-icon {
+    width: 48px;
+    height: 48px;
+    background: linear-gradient(135deg, #007bff, #8b5cf6);
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+    margin-bottom: 16px;
+  }
+  
+  .card-title {
+    font-size: 18px;
+    font-weight: 700;
+    margin-bottom: 8px;
+    color: #ffffff;
+  }
+  
+  .card-desc {
+    font-size: 14px;
+    color: rgba(255,255,255,0.6);
+    line-height: 1.6;
+  }
+  
+  /* 网格布局 */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 24px;
+    width: 100%;
+    max-width: 1000px;
+  }
+  
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 20px;
+    width: 100%;
+    max-width: 1100px;
+  }
+  
+  .grid-4 {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 16px;
+    width: 100%;
+    max-width: 1100px;
+  }
+  
+  /* 数据展示 */
+  .stat-item {
+    text-align: center;
+    padding: 20px;
+  }
+  
+  .stat-number {
+    font-size: 42px;
+    font-weight: 900;
+    background: linear-gradient(135deg, #007bff, #8b5cf6);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+    margin-bottom: 8px;
+  }
+  
+  .stat-label {
+    font-size: 14px;
+    color: rgba(255,255,255,0.6);
+    font-weight: 400;
+  }
+  
+  /* 架构层级 */
+  .arch-layer {
+    background: rgba(255,255,255,0.03);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 12px;
+    padding: 20px;
+    margin-bottom: 12px;
+    position: relative;
+  }
+  
+  .arch-layer:last-child {
+    margin-bottom: 0;
+  }
+  
+  .arch-layer-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #007bff;
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  
+  .arch-items {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  
+  .arch-item {
+    background: rgba(0,123,255,0.1);
+    border: 1px solid rgba(0,123,255,0.2);
+    border-radius: 8px;
+    padding: 8px 16px;
+    font-size: 13px;
+    color: rgba(255,255,255,0.8);
+  }
+  
+  /* 客户Logo */
+  .client-logo {
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 12px;
+    padding: 16px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100px;
+  }
+  
+  .client-name {
+    font-size: 16px;
+    font-weight: 700;
+    color: #ffffff;
+    margin-bottom: 4px;
+  }
+  
+  .client-industry {
+    font-size: 12px;
+    color: rgba(255,255,255,0.5);
+  }
+  
+  /* 时间线 */
+  .timeline {
+    position: relative;
+    padding-left: 30px;
+  }
+  
+  .timeline::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: linear-gradient(180deg, #007bff, #8b5cf6);
+  }
+  
+  .timeline-item {
+    position: relative;
+    margin-bottom: 24px;
+    padding-left: 20px;
+  }
+  
+  .timeline-item::before {
+    content: '';
+    position: absolute;
+    left: -26px;
+    top: 8px;
+    width: 12px;
+    height: 12px;
+    background: #007bff;
+    border-radius: 50%;
+    border: 3px solid #0a0e27;
+  }
+  
+  .timeline-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #ffffff;
+    margin-bottom: 4px;
+  }
+  
+  .timeline-desc {
+    font-size: 14px;
+    color: rgba(255,255,255,0.6);
+    line-height: 1.5;
+  }
+  
+  /* 模型标签 */
+  .model-tag {
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 20px;
+    padding: 6px 14px;
+    font-size: 12px;
+    color: rgba(255,255,255,0.7);
+    display: inline-block;
+    margin: 4px;
+  }
+  
+  .model-tag.active {
+    background: rgba(0,123,255,0.2);
+    border-color: rgba(0,123,255,0.4);
+    color: #ffffff;
+  }
+  
+  /* Skills网格 */
+  .skill-category {
+    background: rgba(255,255,255,0.03);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 12px;
+    padding: 16px;
+  }
+  
+  .skill-count {
+    font-size: 24px;
+    font-weight: 900;
+    color: #007bff;
+    margin-bottom: 4px;
+  }
+  
+  .skill-name {
+    font-size: 14px;
+    font-weight: 700;
+    color: #ffffff;
+    margin-bottom: 4px;
+  }
+  
+  .skill-desc {
+    font-size: 12px;
+    color: rgba(255,255,255,0.5);
+    line-height: 1.4;
+  }
+  
+  /* 硬件配置卡片 */
+  .hw-card {
+    background: rgba(255,255,255,0.03);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 12px;
+    padding: 20px;
+    text-align: center;
+  }
+  
+  .hw-card.highlight {
+    border-color: rgba(0,123,255,0.4);
+    background: rgba(0,123,255,0.05);
+  }
+  
+  .hw-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #ffffff;
+    margin-bottom: 16px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid rgba(255,255,255,0.1);
+  }
+  
+  .hw-spec {
+    font-size: 13px;
+    color: rgba(255,255,255,0.7);
+    margin-bottom: 8px;
+    display: flex;
+    justify-content: space-between;
+  }
+  
+  .hw-spec-label {
+    color: rgba(255,255,255,0.5);
+  }
+  
+  /* CTA按钮 */
+  .cta-button {
+    background: linear-gradient(135deg, #007bff, #8b5cf6);
+    color: white;
+    border: none;
+    border-radius: 30px;
+    padding: 16px 48px;
+    font-size: 18px;
+    font-weight: 700;
+    cursor: pointer;
+    margin-top: 30px;
+    box-shadow: 0 4px 20px rgba(0,123,255,0.3);
+  }
+  
+  /* 封面特殊样式 */
+  .cover-slide {
+    background: linear-gradient(135deg, #0a0e27 0%, #1a1a3e 40%, #0d1b2a 100%);
+  }
+  
+  .cover-title {
+    font-size: 56px;
+    font-weight: 900;
+    background: linear-gradient(135deg, #ffffff 0%, #a8b4ff 50%, #8b5cf6 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+    margin-bottom: 24px;
+    text-align: center;
+    line-height: 1.2;
+  }
+  
+  .cover-subtitle {
+    font-size: 24px;
+    color: rgba(255,255,255,0.7);
+    margin-bottom: 60px;
+    text-align: center;
+    font-weight: 300;
+  }
+  
+  .cover-stats {
+    display: flex;
+    gap: 60px;
+    justify-content: center;
+  }
+  
+  /* 目录样式 */
+  .toc-item {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 12px 0;
+    border-bottom: 1px solid rgba(255,255,255,0.05);
+  }
+  
+  .toc-number {
+    width: 36px;
+    height: 36px;
+    background: linear-gradient(135deg, #007bff, #8b5cf6);
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  
+  .toc-text {
+    font-size: 16px;
+    color: rgba(255,255,255,0.8);
+    font-weight: 500;
+  }
+  
+  /* 结尾页 */
+  .end-slide {
+    background: linear-gradient(135deg, #0a0e27 0%, #1a1a3e 50%, #0d1b2a 100%);
+  }
+  
+  .end-title {
+    font-size: 42px;
+    font-weight: 900;
+    background: linear-gradient(135deg, #ffffff 0%, #a8b4ff 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+    margin-bottom: 20px;
+    text-align: center;
+  }
+  
+  .contact-info {
+    display: flex;
+    gap: 40px;
+    justify-content: center;
+    margin-top: 30px;
+  }
+  
+  .contact-item {
+    text-align: center;
+  }
+  
+  .contact-label {
+    font-size: 12px;
+    color: rgba(255,255,255,0.5);
+    margin-bottom: 8px;
+  }
+  
+  .contact-value {
+    font-size: 16px;
+    color: #ffffff;
+    font-weight: 500;
+  }
+  
+  /* 优势卡片 */
+  .advantage-card {
+    background: rgba(255,255,255,0.03);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 16px;
+    padding: 24px;
+    text-align: center;
+  }
+  
+  .advantage-icon {
+    font-size: 36px;
+    margin-bottom: 12px;
+  }
+  
+  .advantage-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #ffffff;
+    margin-bottom: 8px;
+  }
+  
+  .advantage-desc {
+    font-size: 13px;
+    color: rgba(255,255,255,0.6);
+    line-height: 1.5;
+  }
+  
+  /* 场景卡片 */
+  .scene-card {
+    background: rgba(255,255,255,0.03);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 12px;
+    padding: 20px;
+  }
+  
+  .scene-icon {
+    font-size: 28px;
+    margin-bottom: 12px;
+  }
+  
+  .scene-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #ffffff;
+    margin-bottom: 8px;
+  }
+  
+  .scene-desc {
+    font-size: 12px;
+    color: rgba(255,255,255,0.6);
+    line-height: 1.5;
+    margin-bottom: 12px;
+  }
+  
+  .scene-features {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  
+  .scene-feature {
+    background: rgba(0,123,255,0.15);
+    border-radius: 12px;
+    padding: 4px 10px;
+    font-size: 11px;
+    color: rgba(255,255,255,0.7);
+  }
+  
+  /* 集成平台标签 */
+  .platform-tag {
+    background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 8px;
+    padding: 8px 16px;
+    font-size: 13px;
+    color: rgba(255,255,255,0.7);
+    text-align: center;
+  }
+  
+  /* 性能指标 */
+  .perf-item {
+    text-align: center;
+    padding: 20px;
+  }
+  
+  .perf-value {
+    font-size: 36px;
+    font-weight: 900;
+    background: linear-gradient(135deg, #007bff, #8b5cf6);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+    margin-bottom: 8px;
+  }
+  
+  .perf-label {
+    font-size: 14px;
+    color: rgba(255,255,255,0.6);
+  }
+</style>
+</head>
+<body>
+
+<!-- Slide 1: 封面 -->
+<div class="slide cover-slide">
+  <div class="logo">
+    <div class="logo-icon">界</div>
+    深界智能
+  </div>
+  <div class="cover-title">深界智能<br>DeepFrontier AI</div>
+  <div class="cover-subtitle">企业级本地AI部署解决方案</div>
+  <div class="cover-stats">
+    <div class="stat-item">
+      <div class="stat-number">100+</div>
+      <div class="stat-label">交付项目</div>
+    </div>
+    <div class="stat-item">
+      <div class="stat-number">99.9%</div>
+      <div class="stat-label">服务可用性</div>
+    </div>
+    <div class="stat-item">
+      <div class="stat-number">24/7</div>
+      <div class="stat-label">全天候运维</div>
+    </div>
+  </div>
+  <div class="page-number">01 / 21</div>
+</div>
+
+<!-- Slide 2: 目录 -->
+<div class="slide">
+  <div class="logo">
+    <div class="logo-icon">界</div>
+    深界智能
+  </div>
+  <div class="section-title">目录</div>
+  <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px 40px; width: 100%; max-width: 900px;">
+    <div class="toc-item">
+      <div class="toc-number">01</div>
+      <div class="toc-text">公司简介与使命</div>
+    </div>
+    <div class="toc-item">
+      <div class="toc-number">02</div>
+      <div class="toc-text">市场痛点与需求</div>
+    </div>
+    <div class="toc-item">
+      <div class="toc-number">03</div>
+      <div class="toc-text">核心服务体系</div>
+    </div>
+    <div class="toc-item">
+      <div class="toc-number">04</div>
+      <div class="toc-text">技术架构详解</div>
+    </div>
+    <div class="toc-item">
+      <div class="toc-number">05</div>
+      <div class="toc-text">硬件配置方案</div>
+    </div>
+    <div class="toc-item">
+      <div class="toc-number">06</div>
+      <div class="toc-text">技术生态与合作伙伴</div>
+    </div>
+    <div class="toc-item">
+      <div class="toc-number">07</div>
+      <div class="toc-text">使用端应用场景</div>
+    </div>
+    <div class="toc-item">
+      <div class="toc-number">08</div>
+      <div class="toc-text">Agent Skills 生态</div>
+    </div>
+    <div class="toc-item">
+      <div class="toc-number">09</div>
+      <div class="toc-text">行业标杆客户</div>
+    </div>
+    <div class="toc-item">
+      <div class="toc-number">10</div>
+      <div class="toc-text">核心优势与合作</div>
+    </div>
+  </div>
+  <div class="page-number">02 / 21</div>
+</div>
+
+<!-- Slide 3: 公司简介 -->
+<div class="slide">
+  <div class="logo">
+    <div class="logo-icon">界</div>
+    深界智能
+  </div>
+  <div class="section-title">关于深界智能</div>
+  <div style="max-width: 900px; width: 100%;">
+    <div style="text-align: center; margin-bottom: 40px;">
+      <div style="font-size: 20px; color: rgba(255,255,255,0.8); line-height: 1.8;">
+        深界智能成立于 <span style="color: #007bff; font-weight: 700;">2023年</span>，专注于帮助企业实现 AI 的<span style="color: #8b5cf6; font-weight: 700;">本地化部署</span>与应用
+      </div>
+    </div>
+    <div class="grid-3" style="margin-bottom: 30px;">
+      <div class="stat-item">
+        <div class="stat-number">100+</div>
+        <div class="stat-label">交付项目</div>
+      </div>
+      <div class="stat-item">
+        <div class="stat-number">10+</div>
+        <div class="stat-label">专项技术专家</div>
+      </div>
+      <div class="stat-item">
+        <div class="stat-number">99.9%</div>
+        <div class="stat-label">客户满意度</div>
+      </div>
+    </div>
+    <div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; padding: 24px; text-align: center;">
+      <div style="font-size: 18px; color: rgba(255,255,255,0.9); font-weight: 500;">
+        🎯 我们的使命：<span style="color: #007bff;">让每一家企业都能更安全高效地使用 AI</span>
+      </div>
+    </div>
+  </div>
+  <div class="page-number">03 / 21</div>
+</div>
+
+<!-- Slide 4: 市场痛点 -->
+<div class="slide">
+  <div class="logo">
+    <div class="logo-icon">界</div>
+    深界智能
+  </div>
+  <div class="section-title">企业 AI 化面临的核心挑战</div>
+  <div class="grid-3">
+    <div class="card">
+      <div class="card-icon">🔒</div>
+      <div class="card-title">数据安全危机</div>
+      <div class="card-desc">
+        金融、医疗、政务等行业数据敏感<br>
+        公有云方案存在数据出境风险<br>
+        合规要求日益严格
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-icon">💰</div>
+      <div class="card-title">成本不可控</div>
+      <div class="card-desc">
+        公有云Token成本持续攀升<br>
+        长期使用费用远超本地部署<br>
+        缺乏成本预测与优化手段
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-icon">🔧</div>
+      <div class="card-title">集成困难</div>
+      <div class="card-desc">
+        AI能力与企业现有系统割裂<br>
+        缺乏标准化集成方案<br>
+        技术团队AI能力不足
+      </div>
+    </div>
+  </div>
+  <div style="text-align: center; margin-top: 30px; font-size: 16px; color: rgba(255,255,255,0.7);">
+    💡 <span style="color: #007bff; font-weight: 700;">数据安全</span>是不可妥协的底线
+  </div>
+  <div class="page-number">04 / 21</div>
+</div>
+
+<!-- Slide 5: 解决方案总览 -->
+<div class="slide">
+  <div class="logo">
+    <div class="logo-icon">界</div>
+    深界智能
+  </div>
+  <div class="section-title">一站式本地 AI 部署方案</div>
+  <div style="font-size: 18px; color: rgba(255,255,255,0.7); text-align: center; margin-bottom: 40px;">
+    从评估到落地，从部署到运维，全链路覆盖企业 AI 转型
+  </div>
+  <div class="grid-3">
+    <div class="card" style="text-align: center;">
+      <div style="font-size: 32px; margin-bottom: 12px;">🏗️</div>
+      <div class="card-title">私有化部署</div>
+      <div class="card-desc">大模型完整部署于企业自有服务器</div>
+    </div>
+    <div class="card" style="text-align: center;">
+      <div style="font-size: 32px; margin-bottom: 12px;">📚</div>
+      <div class="card-title">知识库建立</div>
+      <div class="card-desc">基于专属数据打造领域AI系统</div>
+    </div>
+    <div class="card" style="text-align: center;">
+      <div style="font-size: 32px; margin-bottom: 12px;">🔗</div>
+      <div class="card-title">系统集成</div>
+      <div class="card-desc">无缝嵌入OA/CRM/ERP等系统</div>
+    </div>
+    <div class="card" style="text-align: center;">
+      <div style="font-size: 32px; margin-bottom: 12px;">🛡️</div>
+      <div class="card-title">安全合规</div>
+      <div class="card-desc">全本地化运行+沙箱环境</div>
+    </div>
+    <div class="card" style="text-align: center;">
+      <div style="font-size: 32px; margin-bottom: 12px;">🎨</div>
+      <div class="card-title">全栈定制</div>
+      <div class="card-desc">高度定制专属AI使用场景</div>
+    </div>
+    <div class="card" style="text-align: center;">
+      <div style="font-size: 32px; margin-bottom: 12px;">🎓</div>
+      <div class="card-title">培训赋能</div>
+      <div class="card-desc">系统化培训让AI能力沉淀</div>
+    </div>
+  </div>
+  <div class="page-number">05 / 21</div>
+</div>
+
+<!-- Slide 6: 私有化部署 -->
+<div class="slide">
+  <div class="logo">
+    <div class="logo-icon">界</div>
+    深界智能
+  </div>
+  <div class="section-title">私有化部署</div>
+  <div style="font-size: 18px; color: rgba(255,255,255,0.7); text-align: center; margin-bottom: 40px;">
+    将大语言模型、多模态模型完整部署于企业自有服务器
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; width: 100%; max-width: 1000px;">
+    <div class="card" style="text-align: center;">
+      <div style="font-size: 28px; margin-bottom: 12px;">🤖</div>
+      <div class="card-title">全模型支持</div>
+      <div class="card-desc">支持市面上所有主流开源模型<br>自由选择，不受限制</div>
+    </div>
+    <div class="card" style="text-align: center;">
+      <div style="font-size: 28px; margin-bottom: 12px;">⚡</div>
+      <div class="card-title">GPU自动调度</div>
+      <div class="card-desc">GPU集群自动调度与优化<br>资源利用率最大化</div>
+    </div>
+    <div class="card" style="text-align: center;">
+      <div style="font-size: 28px; margin-bottom: 12px;">💎</div>
+      <div class="card-title">零Token成本</div>
+      <div class="card-desc">无需任何Token成本<br>一次部署，长期受益</div>
+    </div>
+  </div>
+  <div style="margin-top: 30px; background: rgba(0,123,255,0.1); border: 1px solid rgba(0,123,255,0.2); border-radius: 12px; padding: 16px 24px; text-align: center; max-width: 800px;">
+    <div style="font-size: 15px; color: rgba(255,255,255,0.8);">
+      ✅ 数据完全本地化处理 &nbsp;|&nbsp; ✅ 无需任何云端依赖 &nbsp;|&nbsp; ✅ 数据主权完全可控
+    </div>
+  </div>
+  <div class="page-number">06 / 21</div>
+</div>
+
+<!-- Slide 7: 知识库建立 -->
+<div class="slide">
+  <div class="logo">
+    <div class="logo-icon">界</div>
+    深界智能
+  </div>
+  <div class="section-title">知识库建立</div>
+  <div style="font-size: 18px; color: rgba(255,255,255,0.7); text-align: center; margin-bottom: 40px;">
+    基于企业专属数据，对基础模型进行领域适配
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; width: 100%; max-width: 900px;">
+    <div class="card">
+      <div class="card-title">📄 全格式支持</div>
+      <div class="card-desc">知识库随意更改调整<br>主流文档格式全支持</div>
+    </div>
+    <div class="card">
+      <div class="card-title">🔄 自动化处理</div>
+      <div class="card-desc">自动化数据清洗与构建<br>高效生成知识图谱</div>
+    </div>
+    <div class="card">
+      <div class="card-title">🎯 领域适配</div>
+      <div class="card-desc">领域知识注入与对齐<br>打造真正懂你业务的AI</div>
+    </div>
+    <div class="card">
+      <div class="card-title">💾 本地化存储</div>
+      <div class="card-desc">知识库文件全本地化保存<br>数据不出企业边界</div>
+    </div>
+  </div>
+  <div class="page-number">07 / 21</div>
+</div>
+
+<!-- Slide 8: 系统集成 -->
+<div class="slide">
+  <div class="logo">
+    <div class="logo-icon">界</div>
+    深界智能
+  </div>
+  <div class="section-title">系统集成</div>
+  <div style="font-size: 18px; color: rgba(255,255,255,0.7); text-align: center; margin-bottom: 40px;">
+    将AI能力无缝嵌入企业现有系统，开箱即用
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; width: 100%; max-width: 900px; margin-bottom: 30px;">
+    <div class="card" style="text-align: center;">
+      <div class="card-icon">🔌</div>
+      <div class="card-title">API接口</div>
+      <div class="card-desc">RESTful API / gRPC接口<br>标准化集成方案</div>
+    </div>
+    <div class="card" style="text-align: center;">
+      <div class="card-icon">🔑</div>
+      <div class="card-title">单点登录</div>
+      <div class="card-desc">与企业单点登录集成<br>统一身份认证</div>
+    </div>
+    <div class="card" style="text-align: center;">
+      <div class="card-icon">📋</div>
+      <div class="card-title">权限审计</div>
+      <div class="card-desc">权限与审计体系对接<br>完整操作追溯</div>
+    </div>
+  </div>
+  <div style="text-align: center;">
+    <div style="font-size: 14px; color: rgba(255,255,255,0.6); margin-bottom: 12px;">支持的集成场景</div>
+    <div style="display: flex; gap: 12px; justify-content: center; flex-wrap: wrap;">
+      <span class="model-tag active">OA系统</span>
+      <span class="model-tag active">CRM</span>
+      <span class="model-tag active">ERP</span>
+      <span class="model-tag active">知识库</span>
+      <span class="model-tag active">企业微信</span>
+      <span class="model-tag active">钉钉</span>
+    </div>
+  </div>
+  <div class="page-number">08 / 21</div>
+</div>
+
+<!-- Slide 9: 安全合规 -->
+<div class="slide">
+  <div class="logo">
+    <div class="logo-icon">界</div>
+    深界智能
+  </div>
+  <div class="section-title">安全合规</div>
+  <div style="font-size: 18px; color: rgba(255,255,255,0.7); text-align: center; margin-bottom: 40px;">
+    从服务端到使用端全本地化运行，沙箱工作环境
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; width: 100%; max-width: 900px;">
+    <div class="card" style="text-align: center;">
+      <div style="font-size: 36px; margin-bottom: 12px;">🔐</div>
+      <div class="card-title">数据加密</div>
+      <div class="card-desc">全链路数据加密传输<br>严格的访问控制机制</div>
+    </div>
+    <div class="card" style="text-align: center;">
+      <div style="font-size: 36px; margin-bottom: 12px;">🛡️</div>
+      <div class="card-title">内容安全</div>
+      <div class="card-desc">智能内容审核机制<br>多层级安全防护</div>
+    </div>
+    <div class="card" style="text-align: center;">
+      <div style="font-size: 36px; margin-bottom: 12px;">📊</div>
+      <div class="card-title">审计日志</div>
+      <div class="card-desc">完整的操作审计日志<br>全链路追溯能力</div>
+    </div>
+  </div>
+  <div style="margin-top: 30px; text-align: center;">
+    <div style="font-size: 16px; color: rgba(255,255,255,0.8); font-weight: 500;">
+      🏆 数据不出域，智能触手可及
+    </div>
+  </div>
+  <div class="page-number">09 / 21</div>
+</div>
+
+<!-- Slide 10: 全栈定制与培训 -->
+<div class="slide">
+  <div class="logo">
+    <div class="logo-icon">界</div>
+    深界智能
+  </div>
+  <div class="section-title">全栈定制开发 & 培训赋能</div>
+  <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 30px; width: 100%; max-width: 900px;">
+    <div class="card">
+      <div class="card-title">🎨 全栈定制开发</div>
+      <div style="margin-top: 16px;">
+        <div style="font-size: 14px; color: rgba(255,255,255,0.7); margin-bottom: 12px; line-height: 1.8;">
+          ✅ SOP全定制<br>
+          ✅ 场景和功能完全自由<br>
+          ✅ 不借用任何三方平台
+        </div>
+        <div style="font-size: 13px; color: rgba(255,255,255,0.5);">
+          针对企业实际需求，高度定制专属AI使用场景和数字架构
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-title">🎓 培训赋能</div>
+      <div style="margin-top: 16px;">
+        <div style="font-size: 14px; color: rgba(255,255,255,0.7); margin-bottom: 12px; line-height: 1.8;">
+          ✅ 定制化培训课程<br>
+          ✅ 实操工作坊<br>
+          ✅ 持续技术支援
+        </div>
+        <div style="font-size: 13px; color: rgba(255,255,255,0.5);">
+          让AI能力真正沉淀在组织内部
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="page-number">10 / 21</div>
+</div>
+
+<!-- Slide 11: 技术架构 -->
+<div class="slide">
+  <div class="logo">
+    <div class="logo-icon">界</div>
+    深界智能
+  </div>
+  <div class="section-title">系统架构 · 四层架构设计</div>
+  <div style="width: 100%; max-width: 900px;">
+    <div class="arch-layer">
+      <div class="arch-layer-title">🌐 应用层</div>
+      <div class="arch-items">
+        <div class="arch-item">API网关</div>
+        <div class="arch-item">会话管理</div>
+        <div class="arch-item">安全审计</div>
+        <div class="arch-item">监控告警</div>
+      </div>
+    </div>
+    <div class="arch-layer">
+      <div class="arch-layer-title">⚡ 推理层</div>
+      <div class="arch-items">
+        <div class="arch-item">vLLM推理引擎</div>
+        <div class="arch-item">TensorRT-LLM</div>
+        <div class="arch-item">模型路由</div>
+        <div class="arch-item">负载均衡</div>
+      </div>
+    </div>
+    <div class="arch-layer">
+      <div class="arch-layer-title">📚 知识层</div>
+      <div class="arch-items">
+        <div class="arch-item">向量数据库</div>
+        <div class="arch-item">文档处理引擎</div>
+        <div class="arch-item">Embedding服务</div>
+        <div class="arch-item">缓存系统</div>
+      </div>
+    </div>
+    <div class="arch-layer">
+      <div class="arch-layer-title">🖥️ 基础设施层</div>
+      <div class="arch-items">
+        <div class="arch-item">GPU集群</div>
+        <div class="arch-item">分布式存储</div>
+        <div class="arch-item">网络互联</div>
+        <div class="arch-item">容器编排</div>
+      </div>
+    </div>
+  </div>
+  <div class="page-number">11 / 21</div>
+</div>
+
+<!-- Slide 12: 硬件配置 -->
+<div class="slide">
+  <div class="logo">
+    <div class="logo-icon">界</div>
+    深界智能
+  </div>
+  <div class="section-title">硬件配置方案</div>
+  <div style="font-size: 16px; color: rgba(255,255,255,0.6); text-align: center; margin-bottom: 30px;">
+    根据企业规模，提供从单机到百卡集群的弹性部署方案
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; width: 100%; max-width: 1000px;">
+    <div class="hw-card">
+      <div class="hw-title">小型企业<br><span style="font-size: 13px; color: rgba(255,255,255,0.5);">1-30人</span></div>
+      <div class="hw-spec"><span class="hw-spec-label">GPU数量</span><span>1-4卡</span></div>
+      <div class="hw-spec"><span class="hw-spec-label">显存配置</span><span>64GB × N</span></div>
+      <div class="hw-spec"><span class="hw-spec-label">适用模型</span><span>30B-80B</span></div>
+      <div class="hw-spec"><span class="hw-spec-label">推理吞吐</span><span>~200 tok/s</span></div>
+    </div>
+    <div class="hw-card highlight">
+      <div class="hw-title">中型企业<br><span style="font-size: 13px; color: rgba(255,255,255,0.5);">30-100人</span></div>
+      <div class="hw-spec"><span class="hw-spec-label">GPU数量</span><span>8-16卡</span></div>
+      <div class="hw-spec"><span class="hw-spec-label">显存配置</span><span>96GB × N</span></div>
+      <div class="hw-spec"><span class="hw-spec-label">适用模型</span><span>80B-300B</span></div>
+      <div class="hw-spec"><span class="hw-spec-label">推理吞吐</span><span>~1000 tok/s</span></div>
+    </div>
+    <div class="hw-card">
+      <div class="hw-title">大型企业<br><span style="font-size: 13px; color: rgba(255,255,255,0.5);">100人以上</span></div>
+      <div class="hw-spec"><span class="hw-spec-label">GPU数量</span><span>32-128卡</span></div>
+      <div class="hw-spec"><span class="hw-spec-label">显存配置</span><span>120GB × N</span></div>
+      <div class="hw-spec"><span class="hw-spec-label">适用模型</span><span>500B+</span></div>
+      <div class="hw-spec"><span class="hw-spec-label">推理吞吐</span><span>~5000+ tok/s</span></div>
+    </div>
+  </div>
+  <div style="margin-top: 20px; text-align: center; font-size: 14px; color: rgba(255,255,255,0.5);">
+    💡 后续随业务增长可随时增加服务器设备，原有设备继续沿用不淘汰
+  </div>
+  <div class="page-number">12 / 21</div>
+</div>
+
+<!-- Slide 13: 性能指标 -->
+<div class="slide">
+  <div class="logo">
+    <div class="logo-icon">界</div>
+    深界智能
+  </div>
+  <div class="section-title">关键性能指标</div>
+  <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; width: 100%; max-width: 900px; margin-bottom: 30px;">
+    <div class="perf-item">
+      <div class="perf-value">99.9%</div>
+      <div class="perf-label">系统可用性</div>
+    </div>
+    <div class="perf-item">
+      <div class="perf-value">毫秒级</div>
+      <div class="perf-label">首字延迟</div>
+    </div>
+    <div class="perf-item">
+      <div class="perf-value">高并发</div>
+      <div class="perf-label">并发处理能力</div>
+    </div>
+    <div class="perf-item">
+      <div class="perf-value">24/7</div>
+      <div class="perf-label">全天候运维</div>
+    </div>
+  </div>
+  <div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; padding: 20px; max-width: 800px; text-align: center;">
+    <div style="font-size: 16px; color: rgba(255,255,255,0.8);">
+      📊 成本全可控的企业级AI服务端部署方案
+    </div>
+    <div style="font-size: 14px; color: rgba(255,255,255,0.5); margin-top: 8px;">
+      部署成本全可控 · 数据全本地化 · 不出境、不注入
+    </div>
+  </div>
+  <div class="page-number">13 / 21</div>
+</div>
+
+<!-- Slide 14: 技术生态 -->
+<div class="slide">
+  <div class="logo">
+    <div class="logo-icon">界</div>
+    深界智能
+  </div>
+  <div class="section-title">技术生态</div>
+  <div style="font-size: 16px; color: rgba(255,255,255,0.6); text-align: center; margin-bottom: 30px;">
+    强大的技术平台支撑，全栈式AI基础设施
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; width: 100%; max-width: 900px;">
+    <div class="card" style="text-align: center;">
+      <div style="font-size: 14px; font-weight: 700; color: #76b900; margin-bottom: 8px;">NVIDIA</div>
+      <div class="card-desc">专业CUDA加速平台</div>
+    </div>
+    <div class="card" style="text-align: center;">
+      <div style="font-size: 14px; font-weight: 700; color: #ffd21; margin-bottom: 8px;">Hugging Face</div>
+      <div class="card-desc">市面主流开源大模型</div>
+    </div>
+    <div class="card" style="text-align: center;">
+      <div style="font-size: 14px; font-weight: 700; color: #007bff; margin-bottom: 8px;">vLLM</div>
+      <div class="card-desc">本地大模型驱动平台</div>
+    </div>
+    <div class="card" style="text-align: center;">
+      <div style="font-size: 14px; font-weight: 700; color: #8b5cf6; margin-bottom: 8px;">Milvus</div>
+      <div class="card-desc">高性能向量数据库</div>
+    </div>
+    <div class="card" style="text-align: center;">
+      <div style="font-size: 14px; font-weight: 700; color: #f7df1e; margin-bottom: 8px;">Electron + Python</div>
+      <div class="card-desc">专属办公场景全栈架构</div>
+    </div>
+    <div class="card" style="text-align: center;">
+      <div style="font-size: 14px; font-weight: 700; color: #007bff; margin-bottom: 8px;">AI-Agent</div>
+      <div class="card-desc">多场景Agent应用框架</div>
+    </div>
+  </div>
+  <div class="page-number">14 / 21</div>
+</div>
+
+<!-- Slide 15: 使用端应用场景 -->
+<div class="slide">
+  <div class="logo">
+    <div class="logo-icon">界</div>
+    深界智能
+  </div>
+  <div class="section-title">六大核心应用场景</div>
+  <div style="font-size: 16px; color: rgba(255,255,255,0.6); text-align: center; margin-bottom: 24px;">
+    覆盖企业核心业务场景，开箱即用
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; width: 100%; max-width: 1000px;">
+    <div class="scene-card">
+      <div class="scene-icon">💬</div>
+      <div class="scene-title">智能对话</div>
+      <div class="scene-desc">AI客服系统，7×24小时自动应答</div>
+      <div class="scene-features">
+        <span class="scene-feature">多轮对话</span>
+        <span class="scene-feature">知识检索</span>
+        <span class="scene-feature">人工接管</span>
+      </div>
+    </div>
+    <div class="scene-card">
+      <div class="scene-icon">📄</div>
+      <div class="scene-title">文档处理</div>
+      <div class="scene-desc">智能文档助手，多格式全支持</div>
+      <div class="scene-features">
+        <span class="scene-feature">多格式支持</span>
+        <span class="scene-feature">精准引用</span>
+        <span class="scene-feature">摘要生成</span>
+      </div>
+    </div>
+    <div class="scene-card">
+      <div class="scene-icon">📊</div>
+      <div class="scene-title">数据分析</div>
+      <div class="scene-desc">自然语言查询，自动生成报表</div>
+      <div class="scene-features">
+        <span class="scene-feature">自然语言查询</span>
+        <span class="scene-feature">自动可视化</span>
+        <span class="scene-feature">趋势预测</span>
+      </div>
+    </div>
+    <div class="scene-card">
+      <div class="scene-icon">💻</div>
+      <div class="scene-title">开发辅助</div>
+      <div class="scene-desc">AI编程助手，效率提升3倍+</div>
+      <div class="scene-features">
+        <span class="scene-feature">代码补全</span>
+        <span class="scene-feature">代码审查</span>
+        <span class="scene-feature">多语言</span>
+      </div>
+    </div>
+    <div class="scene-card">
+      <div class="scene-icon">🎨</div>
+      <div class="scene-title">视觉处理</div>
+      <div class="scene-desc">智能多媒体内容生成编辑</div>
+      <div class="scene-features">
+        <span class="scene-feature">图片生成</span>
+        <span class="scene-feature">图片编辑</span>
+        <span class="scene-feature">视频处理</span>
+      </div>
+    </div>
+    <div class="scene-card">
+      <div class="scene-icon">🔗</div>
+      <div class="scene-title">系统集成</div>
+      <div class="scene-desc">AI能力嵌入OA/CRM/ERP</div>
+      <div class="scene-features">
+        <span class="scene-feature">API集成</span>
+        <span class="scene-feature">单点登录</span>
+        <span class="scene-feature">权限对接</span>
+      </div>
+    </div>
+  </div>
+  <div class="page-number">15 / 21</div>
+</div>
+
+<!-- Slide 16: 模型即时切换 -->
+<div class="slide">
+  <div class="logo">
+    <div class="logo-icon">界</div>
+    深界智能
+  </div>
+  <div class="section-title">模型即时切换</div>
+  <div style="font-size: 16px; color: rgba(255,255,255,0.6); text-align: center; margin-bottom: 30px;">
+    不同工作场景自由切换模型，一键切换，无需手动配置
+  </div>
+  <div style="display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-bottom: 30px;">
+    <span class="model-tag active">🔵 DeepSeek R1</span>
+    <span class="model-tag active">🔵 Qwen-Max</span>
+    <span class="model-tag active">🟣 Llama 3.3</span>
+    <span class="model-tag active">🟡 GLM-4-Plus</span>
+    <span class="model-tag active">🟢 Yi-1.5-34B</span>
+  </div>
+  <div style="background: rgba(0,123,255,0.1); border: 1px solid rgba(0,123,255,0.2); border-radius: 12px; padding: 20px; max-width: 800px;">
+    <div style="font-size: 15px; font-weight: 700; color: #ffffff; margin-bottom: 12px;">
+      🎯 场景 → 模型 智能路由
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px;">
+      <div style="font-size: 13px; color: rgba(255,255,255,0.7);">
+        ✅ 代码补全 &nbsp;|&nbsp; ✅ 代码审查
+      </div>
+      <div style="font-size: 13px; color: rgba(255,255,255,0.7);">
+        ✅ 单元测试 &nbsp;|&nbsp; ✅ Bug修复
+      </div>
+      <div style="font-size: 13px; color: rgba(255,255,255,0.7);">
+        ✅ 架构设计 &nbsp;|&nbsp; ✅ 创意写作
+      </div>
+      <div style="font-size: 13px; color: rgba(255,255,255,0.7);">
+        ✅ 数据分析 &nbsp;|&nbsp; ✅ 图像生成
+      </div>
+    </div>
+  </div>
+  <div class="page-number">16 / 21</div>
+</div>
+
+<!-- Slide 17: Agent Skills 生态 -->
+<div class="slide">
+  <div class="logo">
+    <div class="logo-icon">界</div>
+    深界智能
+  </div>
+  <div class="section-title">Agent Skills 生态</div>
+  <div style="font-size: 16px; color: rgba(255,255,255,0.6); text-align: center; margin-bottom: 24px;">
+    100+ 专业 Agent Skills，按需加载、即插即用
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; width: 100%; max-width: 1000px;">
+    <div class="skill-category" style="text-align: center;">
+      <div class="skill-count">20</div>
+      <div class="skill-name">文档处理</div>
+      <div class="skill-desc">PDF/Word/Excel/PPT智能解析</div>
+    </div>
+    <div class="skill-category" style="text-align: center;">
+      <div class="skill-count">20</div>
+      <div class="skill-name">代码工程</div>
+      <div class="skill-desc">代码补全/生成/审查/重构</div>
+    </div>
+    <div class="skill-category" style="text-align: center;">
+      <div class="skill-count">15</div>
+      <div class="skill-name">数据分析</div>
+      <div class="skill-desc">自然语言查询/自动可视化</div>
+    </div>
+    <div class="skill-category" style="text-align: center;">
+      <div class="skill-count">10</div>
+      <div class="skill-name">图像生成</div>
+      <div class="skill-desc">文生图/图生图/风格迁移</div>
+    </div>
+    <div class="skill-category" style="text-align: center;">
+      <div class="skill-count">10</div>
+      <div class="skill-name">视频制作</div>
+      <div class="skill-desc">文生视频/图生视频/剪辑</div>
+    </div>
+    <div class="skill-category" style="text-align: center;">
+      <div class="skill-count">8</div>
+      <div class="skill-name">知识检索</div>
+      <div class="skill-desc">RAG增强/精准引用/多源聚合</div>
+    </div>
+    <div class="skill-category" style="text-align: center;">
+      <div class="skill-count">5</div>
+      <div class="skill-name">自动化工作流</div>
+      <div class="skill-desc">任务编排/条件触发/定时执行</div>
+    </div>
+    <div class="skill-category" style="text-align: center;">
+      <div class="skill-count">5</div>
+      <div class="skill-name">多语言翻译</div>
+      <div class="skill-desc">100+语种互译/实时翻译</div>
+    </div>
+  </div>
+  <div class="page-number">17 / 21</div>
+</div>
+
+<!-- Slide 18: 三方集成生态 -->
+<div class="slide">
+  <div class="logo">
+    <div class="logo-icon">界</div>
+    深界智能
+  </div>
+  <div class="section-title">三方集成生态</div>
+  <div style="font-size: 16px; color: rgba(255,255,255,0.6); text-align: center; margin-bottom: 24px;">
+    深度集成 60+ 主流AI模型与服务，灵活选择，自由切换
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; width: 100%; max-width: 900px;">
+    <div class="card">
+      <div class="card-title">🤖 AI对话模型</div>
+      <div style="margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px;">
+        <span class="model-tag">ChatGPT</span>
+        <span class="model-tag">Gemini</span>
+        <span class="model-tag">Claude</span>
+        <span class="model-tag">DeepSeek</span>
+        <span class="model-tag">文心一言</span>
+        <span class="model-tag">通义千问</span>
+        <span class="model-tag">Kimi</span>
+        <span class="model-tag">智谱清言</span>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-title">🔍 AI搜索</div>
+      <div style="margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px;">
+        <span class="model-tag">Google</span>
+        <span class="model-tag">百度AI搜索</span>
+        <span class="model-tag">秘塔AI搜索</span>
+        <span class="model-tag">Perplexity</span>
+        <span class="model-tag">Poe</span>
+        <span class="model-tag">Grok/X</span>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-title">⚙️ 开发&自动化</div>
+      <div style="margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px;">
+        <span class="model-tag">GitHub Copilot</span>
+        <span class="model-tag">Coze</span>
+        <span class="model-tag">Dify</span>
+        <span class="model-tag">n8n</span>
+        <span class="model-tag">WPS灵犀</span>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-title">🌐 浏览器助手&工具</div>
+      <div style="margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px;">
+        <span class="model-tag">Monica</span>
+        <span class="model-tag">NotebookLM</span>
+        <span class="model-tag">HuggingChat</span>
+      </div>
+    </div>
+  </div>
+  <div class="page-number">18 / 21</div>
+</div>
+
+<!-- Slide 19: 无缝集成 -->
+<div class="slide">
+  <div class="logo">
+    <div class="logo-icon">界</div>
+    深界智能
+  </div>
+  <div class="section-title">无缝集成 · 全渠道接入</div>
+  <div style="font-size: 16px; color: rgba(255,255,255,0.6); text-align: center; margin-bottom: 30px;">
+    AI能力已深度集成到企业最常用的沟通平台，员工无需切换工具即可使用
+  </div>
+  <div style="display: flex; gap: 20px; justify-content: center; margin-bottom: 30px;">
+    <div class="platform-tag" style="font-size: 16px; padding: 16px 32px;">Telegram</div>
+    <div class="platform-tag" style="font-size: 16px; padding: 16px 32px;">Discord</div>
+    <div class="platform-tag" style="font-size: 16px; padding: 16px 32px;">Slack</div>
+    <div class="platform-tag" style="font-size: 16px; padding: 16px 32px;">企业微信</div>
+    <div class="platform-tag" style="font-size: 16px; padding: 16px 32px;">钉钉</div>
+  </div>
+  <div style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; padding: 20px; max-width: 700px; text-align: center;">
+    <div style="font-size: 15px; color: rgba(255,255,255,0.8);">
+      🎯 触达每一个工作场景，AI能力随时可用
+    </div>
+  </div>
+  <div class="page-number">19 / 21</div>
+</div>
+
+<!-- Slide 20: 行业标杆客户 -->
+<div class="slide">
+  <div class="logo">
+    <div class="logo-icon">界</div>
+    深界智能
+  </div>
+  <div class="section-title">行业标杆客户</div>
+  <div style="font-size: 16px; color: rgba(255,255,255,0.6); text-align: center; margin-bottom: 24px;">
+    众多头部企业的信赖之选，服务金融、科研、法律等行业的标杆企业
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; width: 100%; max-width: 1000px;">
+    <div class="client-logo">
+      <div class="client-name">平安集团</div>
+      <div class="client-industry">金融 · 保险</div>
+    </div>
+    <div class="client-logo">
+      <div class="client-name">微众银行</div>
+      <div class="client-industry">银行 · 金融科技</div>
+    </div>
+    <div class="client-logo">
+      <div class="client-name">中科院</div>
+      <div class="client-industry">科研 · 学术</div>
+    </div>
+    <div class="client-logo">
+      <div class="client-name">中国社会科学院</div>
+      <div class="client-industry">科研 · 学术</div>
+    </div>
+    <div class="client-logo">
+      <div class="client-name">麦当劳</div>
+      <div class="client-industry">餐饮 · 连锁经营</div>
+    </div>
+    <div class="client-logo">
+      <div class="client-name">汇付天下</div>
+      <div class="client-industry">支付 · 金融科技</div>
+    </div>
+    <div class="client-logo">
+      <div class="client-name">良信电器</div>
+      <div class="client-industry">电气 · 智能制造</div>
+    </div>
+    <div class="client-logo">
+      <div class="client-name">南方电网</div>
+      <div class="client-industry">电力 · 能源</div>
+    </div>
+    <div class="client-logo">
+      <div class="client-name">恒瑞医药</div>
+      <div class="client-industry">医药 · 生物科技</div>
+    </div>
+    <div class="client-logo">
+      <div class="client-name">迈克生物</div>
+      <div class="client-industry">医疗 · 生物技术</div>
+    </div>
+    <div class="client-logo">
+      <div class="client-name">华住会</div>
+      <div class="client-industry">酒店 · 生活服务</div>
+    </div>
+    <div class="client-logo">
+      <div class="client-name">智慧芽</div>
+      <div class="client-industry">知识产权 · 科技服务</div>
+    </div>
+  </div>
+  <div class="page-number">20 / 21</div>
+</div>
+
+<!-- Slide 21: 核心优势与联系 -->
+<div class="slide end-slide">
+  <div class="logo">
+    <div class="logo-icon">界</div>
+    深界智能
+  </div>
+  <div class="end-title">准备好开启 AI 转型了吗？</div>
+  <div style="font-size: 18px; color: rgba(255,255,255,0.7); text-align: center; margin-bottom: 30px;">
+    即刻预约技术咨询，我们的专家将为您量身定制方案
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; width: 100%; max-width: 900px; margin-bottom: 30px;">
+    <div class="advantage-card">
+      <div class="advantage-icon">🔒</div>
+      <div class="advantage-title">数据主权可控</div>
+      <div class="advantage-desc">所有数据在本地闭环处理</div>
+    </div>
+    <div class="advantage-card">
+      <div class="advantage-icon">📦</div>
+      <div class="advantage-title">开箱即用</div>
+      <div class="advantage-desc">全链路完整定制化交付</div>
+    </div>
+    <div class="advantage-card">
+      <div class="advantage-icon">📈</div>
+      <div class="advantage-title">弹性扩展</div>
+      <div class="advantage-desc">从单GPU到百卡集群</div>
+    </div>
+    <div class="advantage-card">
+      <div class="advantage-icon">👥</div>
+      <div class="advantage-title">专业团队</div>
+      <div class="advantage-desc">来自一线AI实验室</div>
+    </div>
+  </div>
+  <div class="contact-info">
+    <div class="contact-item">
+      <div class="contact-label">电话咨询</div>
+      <div class="contact-value">180-3477-0728</div>
+    </div>
+    <div class="contact-item">
+      <div class="contact-label">公司地址</div>
+      <div class="contact-value">成都市高新区梓州大道4111号</div>
+    </div>
+    <div class="contact-item">
+      <div class="contact-label">官方网站</div>
+      <div class="contact-value">https://sjai.top</div>
+    </div>
+  </div>
+  <div style="margin-top: 20px; font-size: 14px; color: rgba(255,255,255,0.4);">
+    © 2026 深界智能 DeepFrontier AI. 保留所有权利。
+  </div>
+  <div class="page-number">21 / 21</div>
+</div>
+
+</body>
+</html>

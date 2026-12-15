@@ -9,15 +9,77 @@ import re
 import subprocess
 import sys
 import urllib.request
-from dataclasses import dataclass
+from copy import deepcopy
+from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Any, AsyncGenerator, Optional
 
 import httpx
 from fastapi import HTTPException
 
-from document import strip_thinking_output
 from export_generator import ExportGenerator
+from reasoning_utils import (
+    DEFAULT_MIN_OUTPUT_TOKENS,
+    DEFAULT_OUTPUT_TOKEN_SAFETY_MARGIN,
+    DEFAULT_VLLM_CONTEXT_LIMIT,
+    apply_reasoning_depth_settings as _shared_apply_reasoning_depth_settings,
+    clone_messages as _clone_messages,
+    extract_text_from_message_content as _extract_text_from_message_content,
+    move_system_messages_to_front as _move_system_messages_to_front,
+    normalize_max_tokens as _shared_normalize_max_tokens,
+    with_no_think_instruction,
+)
+from stream_output import (
+    build_reasoning_event,
+    build_stream_event,
+    stream_text_incrementally,
+    strip_thinking_output,
+)
+from .agentic_utils import (
+    build_agentic_web_tool_prompt as _build_agentic_web_tool_prompt,
+    build_computer_use_tool_context_message as _build_computer_use_tool_context_message,
+    build_computer_use_tool_result as _build_computer_use_tool_result,
+    build_local_system_tool_context_message as _shared_build_local_system_tool_context_message,
+    build_local_tool_status_marker as _build_local_tool_status_marker,
+    build_prefixed_tool_result_message as _build_prefixed_tool_result_message,
+    build_tool_call_message as _build_tool_call_message,
+    build_web_fetch_tool_context_message as _build_web_fetch_tool_context_message,
+    build_web_search_tool_context_message as _build_web_search_tool_context_message,
+    computer_use_goal_completion_hint as _computer_use_goal_completion_hint,
+    computer_use_request_needs_action as _computer_use_request_needs_action,
+    extract_computer_target_ref as _extract_computer_target_ref,
+    extract_requested_input_text as _extract_requested_input_text,
+    format_computer_app_list as _format_computer_app_list,
+    format_computer_elements as _format_computer_elements,
+    format_local_system_tool_result as _shared_format_local_system_tool_result,
+    format_web_fetch_tool_result as _format_web_fetch_tool_result,
+    format_web_search_tool_result as _format_web_search_tool_result,
+    merge_web_sources as _merge_web_sources,
+    normalize_computer_use_call as _normalize_computer_use_call,
+    normalize_web_search_mode as _normalize_web_search_mode,
+    sanitize_assistant_final_output as _sanitize_assistant_final_output,
+    trim_local_tool_text as _trim_local_tool_text,
+)
+from .computer_use import ComputerUseError, WindowsComputerUse
+from .local_system_policy import (
+    classify_local_command_risk as _classify_local_command_risk,
+    is_safe_local_command as _is_safe_local_command,
+    normalize_local_system_mode as _normalize_local_system_mode,
+)
+from .memory_store import MemoryStore, render_memories_prompt
+from .mcp_manager import McpManager
+from .skill_manager import SkillManager
+from .tool_catalog import get_default_catalog
+from .tools_builtin import BuiltinToolContext, execute_builtin_tool, is_builtin_tool
+from .vllm import (
+    DEFAULT_MODEL_ID,
+    DEFAULT_VLLM_URL,
+    build_vllm_models_url_candidates,
+    get_configured_model_id,
+    normalize_vllm_base_url,
+    resolve_model_id_async,
+)
 from web_research import (
     build_research_sources_event,
     build_research_status_event,
@@ -42,8 +104,6 @@ TEXT_LIKE_EXTENSIONS = {
     ".cfg",
 }
 
-DEFAULT_VLLM_URL = "http://192.168.78.125:8000/v1"
-DEFAULT_MODEL_ID = "qwen3.6-27b"
 ASSISTANT_NAME = "深界智能"
 ASSISTANT_POSITIONING = "全能型办公场景文档处理专家"
 ASSISTANT_EXPERTISE = "所有办公软件的操作、深度理解用户需求并帮助用户解决问题"
@@ -76,27 +136,57 @@ CHAT_TIME_KEYWORDS = [
     "时间",
     "时刻",
 ]
-DEFAULT_VLLM_CONTEXT_LIMIT = 196000
-DEFAULT_OUTPUT_TOKEN_SAFETY_MARGIN = 2048
-DEFAULT_MIN_OUTPUT_TOKENS = 256
-NO_THINK_INSTRUCTION = (
-    "Do not output any thinking process, reasoning trace, self-correction notes, or <think> tags. "
-    "Reply directly with the final answer only."
-)
-DEFAULT_REASONING_DEPTH = "medium"
-REASONING_DEPTH_OPTIONS = {
-    "off": {"enable_thinking": False, "thinking_token_budget": 0, "reasoning_effort": "low"},
-    "low": {"enable_thinking": True, "thinking_token_budget": 2048, "reasoning_effort": "low"},
-    "medium": {"enable_thinking": True, "thinking_token_budget": 8192, "reasoning_effort": "medium"},
-    "high": {"enable_thinking": True, "thinking_token_budget": 16384, "reasoning_effort": "high"},
-}
-STREAM_EVENT_MARKER = "[[STREAM]]"
-REASONING_EVENT_MARKER = "[[REASONING]]"
 USAGE_EVENT_MARKER = "[[USAGE]]"
 
 
 def _get_project_root() -> str:
     return os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+
+def _format_local_system_tool_result(
+    *,
+    user_request: str,
+    plan: Optional[dict],
+    command: str,
+    cwd: str,
+    output: str,
+    return_code: Optional[int],
+    planning_logs: Optional[list[str]] = None,
+) -> str:
+    return _shared_format_local_system_tool_result(
+        user_request=user_request,
+        plan=plan,
+        command=command,
+        cwd=cwd,
+        output=output,
+        return_code=return_code,
+        planning_logs=planning_logs,
+        project_root=_get_project_root(),
+    )
+
+
+def _build_local_system_tool_context_message(
+    *,
+    user_request: str,
+    plan: Optional[dict],
+    command: str,
+    cwd: str,
+    output: str,
+    return_code: Optional[int],
+    planning_logs: Optional[list[str]] = None,
+    intro: str = "以下是 local_system 工具返回的结果，请基于这些结果继续判断：\n",
+) -> dict[str, Any]:
+    return _shared_build_local_system_tool_context_message(
+        user_request=user_request,
+        plan=plan,
+        command=command,
+        cwd=cwd,
+        output=output,
+        return_code=return_code,
+        planning_logs=planning_logs,
+        project_root=_get_project_root(),
+        intro=intro,
+    )
 
 
 # #region debug-point A:debug-emit
@@ -138,167 +228,18 @@ def _debug_emit(hypothesis_id: str, location: str, msg: str, data: Optional[dict
 # #endregion
 
 
-def get_configured_model_id() -> str:
-    return (os.environ.get("VLLM_MODEL") or "").strip()
-
-
-def normalize_vllm_base_url(vllm_url: Optional[str] = None) -> str:
-    raw = (vllm_url or DEFAULT_VLLM_URL).strip().rstrip("/")
-    if not raw:
-        raw = DEFAULT_VLLM_URL.rstrip("/")
-    if raw.endswith("/models"):
-        return raw[:-len("/models")]
-    if raw.endswith("/chat/completions"):
-        return raw[:-len("/chat/completions")]
-    if raw.endswith("/completions"):
-        return raw[:-len("/completions")]
-    return raw
-
-
-def build_vllm_models_url_candidates(vllm_url: Optional[str] = None) -> list[str]:
-    base_url = normalize_vllm_base_url(vllm_url)
-    candidates: list[str] = []
-    if base_url.endswith("/v1"):
-        candidates.append(f"{base_url}/models")
-    else:
-        candidates.append(f"{base_url}/v1/models")
-        candidates.append(f"{base_url}/models")
-
-    deduped: list[str] = []
-    seen: set[str] = set()
-    for candidate in candidates:
-        normalized = candidate.rstrip("/")
-        if normalized and normalized not in seen:
-            seen.add(normalized)
-            deduped.append(normalized)
-    return deduped
-
-
-async def resolve_model_id_async(model: Optional[str], vllm_url: Optional[str] = None) -> str:
-    specified = (model or "").strip()
-    if specified:
-        return specified
-
-    configured_model = get_configured_model_id()
-    if configured_model:
-        return configured_model
-
-    models_urls = build_vllm_models_url_candidates(vllm_url)
-    # #region debug-point B:model-resolve-start
-    _debug_emit("B", "service.py:resolve_model_id_async", "开始解析模型列表地址", {"requested_vllm_url": vllm_url, "models_urls": models_urls})
-    # #endregion
-    try:
-        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
-            for models_url in models_urls:
-                resp = await client.get(models_url)
-                # #region debug-point B:model-resolve-response
-                _debug_emit("B", "service.py:resolve_model_id_async", "模型列表接口返回", {"models_url": models_url, "status_code": resp.status_code})
-                # #endregion
-                if resp.status_code != 200:
-                    continue
-                payload = resp.json()
-                models = payload.get("data") if isinstance(payload, dict) else None
-                if isinstance(models, list) and models:
-                    first_id = str(models[0].get("id") or "").strip()
-                    if first_id:
-                        return first_id
-    except Exception:
-        # #region debug-point B:model-resolve-exception
-        _debug_emit("B", "service.py:resolve_model_id_async", "模型列表解析异常", {"requested_vllm_url": vllm_url})
-        # #endregion
-        pass
-    return DEFAULT_MODEL_ID
-
-
-def _clone_messages(messages: list) -> list:
-    return [msg.copy() if isinstance(msg, dict) else msg for msg in messages]
-
-
-def _extract_text_from_message_content(content: object) -> str:
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        texts: list[str] = []
-        for part in content:
-            if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str):
-                texts.append(part["text"])
-        return "\n".join(texts).strip()
-    if isinstance(content, dict) and isinstance(content.get("text"), str):
-        return content["text"]
-    return ""
-
-
-def _move_system_messages_to_front(messages: list) -> list:
-    system_contents: list[str] = []
-    non_system_messages: list[dict] = []
-    for message in _clone_messages(messages):
-        if not isinstance(message, dict):
-            continue
-        role = str(message.get("role", "") or "").strip().lower()
-        if role == "system":
-            text = _extract_text_from_message_content(message.get("content", "")).strip()
-            if text:
-                system_contents.append(text)
-        else:
-            non_system_messages.append(message)
-    if not system_contents:
-        return non_system_messages
-    return [{"role": "system", "content": "\n\n".join(system_contents).strip()}, *non_system_messages]
-
-
-def normalize_reasoning_depth(reasoning_depth: Optional[str]) -> str:
-    normalized = str(reasoning_depth or "").strip().lower()
-    if normalized in REASONING_DEPTH_OPTIONS:
-        return normalized
-    return DEFAULT_REASONING_DEPTH
-
-
 def apply_reasoning_depth_settings(
     payload: dict,
     reasoning_depth: Optional[str],
     *,
     include_reasoning: bool = True,
 ) -> dict:
-    outbound_messages = payload.get("messages")
-    if isinstance(outbound_messages, list):
-        normalized_messages = _move_system_messages_to_front(outbound_messages)
-        payload["messages"] = normalized_messages
-        role_sequence = [
-            str(message.get("role", "") or "").strip().lower()
-            for message in normalized_messages
-            if isinstance(message, dict)
-        ]
-        if role_sequence:
-            print(f"[ChatPayloadRoles] {role_sequence}")
-    config = REASONING_DEPTH_OPTIONS[normalize_reasoning_depth(reasoning_depth)]
-    chat_template_kwargs = payload.get("chat_template_kwargs")
-    if not isinstance(chat_template_kwargs, dict):
-        chat_template_kwargs = {}
-    chat_template_kwargs["enable_thinking"] = config["enable_thinking"]
-    payload["chat_template_kwargs"] = chat_template_kwargs
-    payload["reasoning_effort"] = config["reasoning_effort"]
-    payload["thinking_token_budget"] = config["thinking_token_budget"]
-    payload["include_reasoning"] = bool(include_reasoning and config["enable_thinking"])
-    return payload
-
-
-def with_no_think_instruction(prompt: str) -> str:
-    text = (prompt or "").strip()
-    if not text:
-        return NO_THINK_INSTRUCTION
-    if NO_THINK_INSTRUCTION in text:
-        return text
-    return f"{text}\n\n{NO_THINK_INSTRUCTION}"
-
-
-def build_stream_event(phase: str, *, replace: bool = False) -> str:
-    payload = {"type": "stream_phase", "phase": phase, "replace": replace}
-    return f"{STREAM_EVENT_MARKER}{json.dumps(payload, ensure_ascii=False)}\n"
-
-
-def build_reasoning_event(content: str, *, replace: bool = False) -> str:
-    payload = {"type": "reasoning_delta", "content": content, "replace": replace}
-    return f"{REASONING_EVENT_MARKER}{json.dumps(payload, ensure_ascii=False)}\n"
+    return _shared_apply_reasoning_depth_settings(
+        payload,
+        reasoning_depth,
+        include_reasoning=include_reasoning,
+        log=print,
+    )
 
 
 def _normalize_usage_payload(usage: object) -> dict | None:
@@ -343,16 +284,6 @@ def build_usage_event(usage: object) -> str:
     return f"{USAGE_EVENT_MARKER}{json.dumps(normalized, ensure_ascii=False)}\n"
 
 
-async def stream_text_incrementally(text: str, *, chunk_size: int = 24) -> AsyncGenerator[str, None]:
-    normalized = text or ""
-    if not normalized:
-        return
-    safe_chunk_size = max(1, chunk_size)
-    for start in range(0, len(normalized), safe_chunk_size):
-        yield normalized[start : start + safe_chunk_size]
-        await asyncio.sleep(0)
-
-
 def normalize_max_tokens(
     requested_max_tokens: Optional[int],
     *,
@@ -361,16 +292,13 @@ def normalize_max_tokens(
     safety_margin: int = DEFAULT_OUTPUT_TOKEN_SAFETY_MARGIN,
     min_output_tokens: int = DEFAULT_MIN_OUTPUT_TOKENS,
 ) -> int:
-    try:
-        requested = int(requested_max_tokens or 0)
-    except (TypeError, ValueError):
-        requested = 0
-    if requested <= 0:
-        requested = 4096
-
-    remaining = context_limit - max(estimated_input_tokens, 0) - safety_margin
-    allowed = max(min_output_tokens, remaining)
-    return min(requested, allowed)
+    return _shared_normalize_max_tokens(
+        requested_max_tokens,
+        estimated_input_tokens=estimated_input_tokens,
+        context_limit=context_limit,
+        safety_margin=safety_margin,
+        min_output_tokens=min_output_tokens,
+    )
 
 
 def _format_chat_time_context(current_time: datetime, relative_time_hint: str = "") -> str:
@@ -450,40 +378,6 @@ def _build_status_marker(
     if isinstance(extra_payload, dict):
         payload.update(extra_payload)
     return "[[STATUS]]" + json.dumps(payload, ensure_ascii=False) + "\n"
-
-
-def _build_local_tool_status_marker(
-    *,
-    event_key: str,
-    message: str,
-    status: str,
-    block_kind: str = "tool",
-    title: str = "本机操作",
-    extra_payload: Optional[dict] = None,
-) -> str:
-    payload = {
-        "type": "smart_chat_tool" if block_kind == "tool" else "smart_chat_interlude",
-        "event_key": event_key,
-        "message": message,
-        "block_kind": block_kind,
-        "status": status,
-    }
-    if block_kind == "tool":
-        payload["title"] = title
-    else:
-        payload["label"] = title
-    if isinstance(extra_payload, dict):
-        payload.update(extra_payload)
-    return "[[STATUS]]" + json.dumps(payload, ensure_ascii=False) + "\n"
-
-
-def _trim_local_tool_text(text: str, *, max_chars: int = 2400) -> str:
-    normalized = (text or "").strip()
-    if not normalized:
-        return ""
-    if len(normalized) <= max_chars:
-        return normalized
-    return normalized[:max_chars].rstrip() + "\n...(输出已截断)"
 
 
 def _extract_json_object(text: str) -> dict | None:
@@ -675,6 +569,8 @@ def _is_local_system_request(text: str) -> bool:
     normalized = (text or "").strip().lower()
     if not normalized or _is_explicit_install_request(normalized):
         return False
+    if _is_computer_use_request(normalized):
+        return False
 
     if any(keyword in normalized for keyword in ["本机", "电脑", "系统环境", "环境变量", "磁盘", "盘符", "桌面", "下载", "路径", "worksurface", "powershell", "cmd"]):
         return True
@@ -688,6 +584,42 @@ def _is_local_system_request(text: str) -> bool:
     if re.search(fr"{target_pattern}.{{0,12}}{action_pattern}", normalized):
         return True
     if re.search(r"(python|node|npm|powershell)\s*版本", normalized):
+        return True
+    return False
+
+
+def _is_computer_use_request(text: str) -> bool:
+    normalized = (text or "").strip().lower()
+    if not normalized:
+        return False
+    strong_keywords = [
+        "打开",
+        "切换到",
+        "点击",
+        "双击",
+        "输入",
+        "填写",
+        "滚动",
+        "窗口",
+        "界面",
+        "按钮",
+        "菜单",
+        "软件",
+        "应用",
+        "微信",
+        "qq",
+        "浏览器",
+        "记事本",
+        "资源管理器",
+        "控制电脑",
+        "操作电脑",
+        "操作本地电脑",
+    ]
+    if any(keyword in normalized for keyword in strong_keywords):
+        return True
+    if re.search(r"(打开|点击|输入|填写|滚动|切换).{0,12}(软件|应用|窗口|界面|按钮|菜单)", normalized):
+        return True
+    if re.search(r"(软件|应用|窗口|界面|按钮|菜单).{0,12}(打开|点击|输入|填写|滚动|切换)", normalized):
         return True
     return False
 
@@ -721,6 +653,14 @@ def _build_chat_intent_fallback(
             "intent": "general_chat",
             "confidence": 0.65,
             "reason": "附件任务默认走普通对话",
+            "install_target": "",
+        }
+
+    if _is_computer_use_request(user_text):
+        return {
+            "intent": "general_chat",
+            "confidence": 0.66,
+            "reason": "桌面控制请求交给 agentic 工具",
             "install_target": "",
         }
 
@@ -1033,125 +973,6 @@ async def _stream_exec_command(exec_args: list[str]) -> AsyncGenerator[str, None
         yield f"\n安装失败，退出码：{return_code}\n"
 
 
-def _normalize_local_system_mode(mode: Optional[str]) -> str:
-    return "operate" if str(mode or "").strip().lower() == "operate" else "auto"
-
-
-def _classify_local_command_risk(command: str) -> str:
-    normalized = (command or "").strip().lower()
-    if not normalized:
-        return "unknown"
-
-    blocked_patterns = [
-        r"\bremove-item\b",
-        r"\bdel\b",
-        r"\berase\b",
-        r"\brd\b",
-        r"\bformat(?:\.com)?\s+(?:[a-z]:|/fs:)",
-        r"\bshutdown\b",
-        r"\brestart-computer\b",
-        r"\bstop-process\b",
-        r"\btaskkill\b",
-        r"\bset-executionpolicy\b",
-        r"\binvoke-webrequest\b",
-        r"\binvoke-restmethod\b",
-        r"\bcurl\b",
-        r"\bwget\b",
-        r"\bstart-process\b",
-        r"\bcmd(\.exe)?\b",
-        r"\bpowershell\s+-encodedcommand\b",
-        r"\bgit\s+reset\b",
-        r"\bgit\s+clean\b",
-        r"\bscp\b",
-        r"\bssh\b",
-        r"\bnet\s+user\b",
-        r"\breg\s+add\b",
-        r"\breg\s+delete\b",
-    ]
-    for pattern in blocked_patterns:
-        if re.search(pattern, normalized):
-            return "dangerous"
-
-    safe_starters = [
-        "get-childitem",
-        "get-item",
-        "get-location",
-        "test-path",
-        "get-command",
-        "where.exe",
-        "python ",
-        "python.exe ",
-        "node ",
-        "node.exe ",
-        "npm.cmd ",
-        "npm ",
-        "$env:",
-        "[environment]::",
-        "dir ",
-        "resolve-path",
-        "get-content",
-        "get-netipconfiguration",
-        "get-netadapter",
-        "test-netconnection",
-        "ping ",
-        "get-pnpdevice",
-        "get-printer",
-        "get-service",
-        "get-ciminstance",
-        "write-output",
-        "select-string",
-        "arp ",
-        "get-smbshare",
-        "get-smbmapping",
-        "get-wmiobject",
-        "gwmi ",
-        "ipconfig",
-        "nslookup",
-        "net view",
-        "git status",
-        "git diff",
-        "git log",
-        "git show",
-    ]
-    if any(normalized.startswith(prefix) for prefix in safe_starters):
-        return "safe"
-
-    mutation_starters = [
-        "copy-item",
-        "move-item",
-        "new-item",
-        "rename-item",
-        "set-content",
-        "add-content",
-        "ni ",
-        "mkdir ",
-        "md ",
-        "copy ",
-        "move ",
-        "robocopy ",
-        "net use ",
-        "git checkout ",
-        "git switch ",
-    ]
-    mutation_patterns = [r"\badd-printer\b", r"\badd-printerport\b"]
-    if any(normalized.startswith(prefix) for prefix in mutation_starters) or any(
-        re.search(pattern, normalized) for pattern in mutation_patterns
-    ):
-        return "mutation"
-
-    return "unknown"
-
-
-def _is_safe_local_command(command: str, local_system_mode: Optional[str] = "auto") -> bool:
-    risk = _classify_local_command_risk(command)
-    mode = _normalize_local_system_mode(local_system_mode)
-    if risk in {"dangerous", "unknown"}:
-        return False
-    if mode == "operate":
-        return risk in {"safe", "mutation"}
-    return risk == "safe"
-
-
 def _default_local_operation_plan(user_text: str) -> dict | None:
     text = (user_text or "").strip()
     lowered = text.lower()
@@ -1252,149 +1073,6 @@ def _should_force_safe_local_fallback(plan: dict | None) -> bool:
     return action_type in {"check_network_scanner", "check_network", "ensure_network_scanner"}
 
 
-def _normalize_web_search_mode(web_search_mode: Optional[str]) -> str:
-    normalized = str(web_search_mode or "").strip().lower()
-    if normalized in {"agentic", "tool", "tools", "agent"}:
-        return "agentic"
-    if normalized in {"disabled", "disable", "off", "none", "false"}:
-        return "disabled"
-    return "legacy"
-
-
-def _normalize_web_source_item(item: dict | None) -> dict | None:
-    if not isinstance(item, dict):
-        return None
-    title = str(item.get("title", "") or "").strip()
-    link = str(item.get("link", "") or item.get("url", "") or "").strip()
-    if not title or not link:
-        return None
-    return {
-        "title": title,
-        "link": link,
-        "source": str(item.get("source", "") or "").strip(),
-        "summary": str(item.get("summary", "") or "").strip(),
-        "excerpt": str(item.get("excerpt", "") or item.get("content", "") or "").strip(),
-        "published_at": str(item.get("published_at", "") or "").strip(),
-    }
-
-
-def _merge_web_sources(existing: list[dict], incoming: list[dict]) -> list[dict]:
-    merged: list[dict] = []
-    seen: set[str] = set()
-    for raw in [*(existing or []), *(incoming or [])]:
-        item = _normalize_web_source_item(raw)
-        if not item:
-            continue
-        key = item["link"] or item["title"]
-        if key in seen:
-            continue
-        seen.add(key)
-        merged.append(item)
-    return merged
-
-
-def _build_agentic_web_tool_prompt(current_time: datetime, *, prefer_web_search: bool = False) -> str:
-    weekday = CHAT_WEEKDAY_NAMES[current_time.weekday()]
-    preference_note = (
-        "\n- 本轮用户偏好更接近“优先联网获取最新资料”；只要存在合理的外部信息价值，就优先使用 `web_search`。"
-        if prefer_web_search
-        else ""
-    )
-    return f"""你正在为当前这一轮智能对话决定是否调用工具。
-
-当前系统时间：
-- 日期：{current_time.strftime('%Y年%m月%d日')}
-- 星期：{weekday}
-- 时间：{current_time.strftime('%H:%M:%S')}
-
-可用工具共有三个：
-1. web_search
-2. web_fetch
-3. local_system
-
-规则：
-- 不知道具体 URL 时先用 web_search，不要直接用 web_fetch
-- local_system 只用于明确的本机文件、目录、环境、命令版本检查
-- 普通问答、代码解释、文档生成、内容改写不要调用 local_system
-- 用户询问最新动态、新闻、政策、天气、股价、汇率、实时数据时，可以调用网页工具
-- 工具调用最多连续 3 次
-- 如果要用 local_system，只传原始任务描述，不要编造执行结果{preference_note}
-
-你只能返回以下 JSON 之一：
-{{"type":"tool","tool":"web_search","arguments":{{"query":"搜索关键词","max_results":5}},"reason":"为什么要搜索"}}
-{{"type":"tool","tool":"web_fetch","arguments":{{"url":"https://example.com"}},"reason":"为什么要抓取这个网页"}}
-{{"type":"tool","tool":"local_system","arguments":{{"task":"检查本机 Python 版本"}},"reason":"为什么需要读取本机状态"}}
-{{"type":"final","reason":"为什么不需要更多工具"}}"""
-
-
-def _format_web_search_tool_result(query: str, provider: str, results: list[dict]) -> str:
-    lines = [
-        "工具结果：web_search",
-        f"查询词：{query}",
-        f"搜索源：{provider or '自动'}",
-        f"结果数：{len(results)}",
-        "以下是可供后续回答使用的最新网页资料：",
-    ]
-    for index, item in enumerate(results, 1):
-        normalized = _normalize_web_source_item(item)
-        if not normalized:
-            continue
-        lines.extend(
-            [
-                f"[{index}] 标题：{normalized['title']}",
-                f"链接：{normalized['link']}",
-                f"来源：{normalized['source'] or '未知来源'}",
-                f"摘要：{normalized['summary'] or '无摘要'}",
-                f"摘录：{normalized['excerpt'] or '无摘录'}",
-                "",
-            ]
-        )
-    return "\n".join(lines).strip()
-
-
-def _format_web_fetch_tool_result(page: dict) -> str:
-    return "\n".join(
-        [
-            "工具结果：web_fetch",
-            f"标题：{str(page.get('title', '') or '').strip() or '未获取到标题'}",
-            f"链接：{str(page.get('url', '') or '').strip()}",
-            f"正文摘录：{str(page.get('content', '') or page.get('excerpt', '') or '').strip() or '未获取到正文'}",
-        ]
-    ).strip()
-
-
-def _format_local_system_tool_result(
-    *,
-    user_request: str,
-    plan: Optional[dict],
-    command: str,
-    cwd: str,
-    output: str,
-    return_code: Optional[int],
-    planning_logs: Optional[list[str]] = None,
-) -> str:
-    summary = str((plan or {}).get("summary") or (plan or {}).get("reason") or "").strip()
-    lines = [
-        "工具结果：local_system",
-        f"原始任务：{user_request or '未提供'}",
-        f"计划摘要：{summary or '未生成计划'}",
-        f"工作目录：{cwd or _get_project_root()}",
-        f"命令：{command or '未执行'}",
-    ]
-    if planning_logs:
-        joined_logs = " | ".join(item.strip() for item in planning_logs if str(item or "").strip())
-        if joined_logs:
-            lines.append(f"规划备注：{joined_logs}")
-    if return_code is None:
-        lines.append("执行状态：未执行")
-    elif return_code == 0:
-        lines.append("执行状态：成功")
-    else:
-        lines.append(f"执行状态：失败（退出码：{return_code}）")
-    lines.append(f"输出：{_trim_local_tool_text(output or '无输出', max_chars=4000) or '无输出'}")
-    return "\n".join(lines).strip()
-
-
 @dataclass
 class SmartChatRouteDeps:
     get_uploads_dir: Any
@@ -1416,9 +1094,36 @@ class SmartChatRouteDeps:
     convert_with_soffice: Any
 
 
+@dataclass
+class AgenticPlannerState:
+    supplemental_system_prompts: list[str] = field(default_factory=list)
+    tool_context_messages: list[dict[str, Any]] = field(default_factory=list)
+    collected_web_sources: list[dict[str, Any]] = field(default_factory=list)
+    research_info: dict[str, Any] | None = None
+    need_search: bool = False
+    last_computer_target: dict[str, Any] | None = None
+    last_computer_snapshot: dict[str, Any] | None = None
+    computer_goal_requires_action: bool = False
+    computer_goal_completed: bool = False
+    computer_force_continue_count: int = 0
+    computer_tool_enabled: bool = False
+    agentic_tools: list[str] = field(default_factory=list)
+    todo_items: list[dict[str, Any]] = field(default_factory=list)
+
+
 class SmartChatService:
     def __init__(self, deps: SmartChatRouteDeps) -> None:
         self.deps = deps
+        self.computer_use = WindowsComputerUse()
+        self.tool_catalog = get_default_catalog()
+        self.skill_manager = SkillManager.from_default_roots(
+            Path(__file__).resolve().parent.parent,
+            Path(_get_project_root()),
+        )
+        self.memory_store = MemoryStore(
+            Path(_get_project_root()) / ".worksurface-data" / "agent_memory.json"
+        )
+        self.mcp_manager = McpManager(_get_project_root(), self.tool_catalog)
 
     async def classify_chat_intent(
         self,
@@ -1462,13 +1167,15 @@ class SmartChatService:
 
 分类规则：
 - general_chat：默认选项。凡是普通问答、写作、总结、翻译、代码问题、内容整理、基于附件做 OCR/识别/提取/总结/改写/生成文档内容、让 AI 帮忙分析，都归这个。
-- local_system：只有当用户明确要操作本机文件、目录、路径、环境变量、磁盘、命令版本、网络共享/局域网设备/扫描仪/打印机诊断，或明确要求在电脑上执行本机命令时才选这个。
+- general_chat：凡是“打开某个软件/窗口、点击按钮、在界面里输入文字、查看桌面窗口内容、控制本地电脑界面”这类桌面控制请求，也归 general_chat，后续会由 agentic 工具决定是否调用 computer_use。
+- local_system：只有当用户明确要操作本机文件、目录、路径、环境变量、磁盘、命令版本、网络共享/局域网设备/扫描仪/打印机诊断，或明确要求执行 PowerShell/cmd/终端命令时才选这个。
 - install_request：只有当用户明确要求在本机安装某个软件、包、依赖、模块时才选这个。
 - install_confirmation：只有当当前消息是在回应“是否安装缺失组件”的上下文，并且用户明确表示同意安装时才选这个。
 
 重要约束：
 - 如果不确定，必须返回 general_chat。
 - 只要请求的核心是“理解附件内容再完成任务”，无论附件是什么，都必须返回 general_chat。
+- 只要请求核心是“控制图形界面上的软件或窗口”，不要返回 local_system，要返回 general_chat。
 - 只有在确实涉及“本机执行”时才能返回 local_system。
 - 只有在确实涉及“安装到本机环境”时才能返回 install_request。
 
@@ -2097,6 +1804,1164 @@ JSON 格式：
 
         return summary, self._build_chat_export_attachment(filename, content_bytes, mime_type)
 
+    def _is_deep_report_request(self, user_text: str, export_format: str | None) -> bool:
+        """识别需要深度调研流水线的长文报告需求。
+
+        判定：导出格式为 word/pdf，主题是报告/调研/分析类，
+        且（明确字数 ≥2000 或 属于市场调研类且要求联网/真实数据/图表）。
+        普通的"把对话整理成 word"仍走轻量导出路径。
+        """
+        if export_format not in {"word", "pdf"}:
+            return False
+        text = (user_text or "").strip()
+        if not text:
+            return False
+        if not re.search(r"(报告|调研|白皮书|研究|分析)", text):
+            return False
+        try:
+            from document import _extract_requested_word_count
+
+            word_count = _extract_requested_word_count(text)
+        except Exception:
+            word_count = None
+        if word_count and word_count >= 2000:
+            return True
+        if re.search(r"(市场调研|研究报告|调研报告|行业报告|行业分析|深度分析|可行性研究|竞品分析)", text) and re.search(
+            r"(联网|真实|互联网|最新|数据|图表)", text
+        ):
+            return True
+        return False
+
+    async def _run_deep_report_export(
+        self,
+        user_text: str,
+        export_format: str,
+        *,
+        vllm_url: Optional[str],
+        model: Optional[str],
+        reasoning_depth: Optional[str],
+        temperature: Optional[float],
+        top_p: Optional[float],
+        search_engine: Optional[str],
+    ) -> AsyncGenerator[str, None]:
+        """调用深度调研流水线生成报告文档并导出为文件附件（流式输出进度与结果）。"""
+        yield _build_status_marker(
+            event_type="smart_chat_tool",
+            event_key="deep-report",
+            title="深度调研报告",
+            message="已识别为深度调研报告需求，正在规划大纲与检索策略...",
+            block_kind="tool",
+            status="running",
+        )
+        try:
+            from deep_research import stream_deep_research_document
+            from document import _extract_first_json_object, _extract_requested_section_count, _extract_requested_word_count
+        except Exception as exc:
+            yield _build_status_marker(
+                event_type="smart_chat_tool",
+                event_key="deep-report",
+                title="深度调研报告",
+                message=f"深度调研模块加载失败：{type(exc).__name__}: {exc}",
+                block_kind="tool",
+                status="error",
+            )
+            return
+
+        full_text = ""
+        status_cursor = 0
+        try:
+            async for chunk in stream_deep_research_document(
+                user_text,
+                vllm_url=vllm_url or DEFAULT_VLLM_URL,
+                model_id=model or DEFAULT_MODEL_ID,
+                search_engine=search_engine,
+                reasoning_depth=reasoning_depth,
+                temperature=temperature,
+                top_p=top_p,
+                target_word_count=_extract_requested_word_count(user_text),
+                section_count=_extract_requested_section_count(user_text),
+            ):
+                full_text += chunk
+                # 增量提取流水线进度事件，转成对话状态标记实时展示
+                while True:
+                    marker_index = full_text.find("[[STATUS]]", status_cursor)
+                    if marker_index < 0:
+                        break
+                    line_end = full_text.find("\n", marker_index)
+                    if line_end < 0:
+                        break
+                    status_cursor = line_end + 1
+                    try:
+                        payload = json.loads(full_text[marker_index + len("[[STATUS]]"):line_end])
+                    except Exception:
+                        continue
+                    if payload.get("type") == "web_research_status":
+                        yield _build_status_marker(
+                            event_type="smart_chat_tool",
+                            event_key="deep-report",
+                            title="深度调研报告",
+                            message=str(payload.get("message") or "处理中..."),
+                            block_kind="tool",
+                            status="running",
+                        )
+        except Exception as exc:
+            yield _build_status_marker(
+                event_type="smart_chat_tool",
+                event_key="deep-report",
+                title="深度调研报告",
+                message=f"报告生成失败：{type(exc).__name__}: {exc}",
+                block_kind="tool",
+                status="error",
+            )
+            return
+
+        # 最终文档 JSON 位于 [[STREAM]] final 标记之后
+        final_text = full_text
+        stream_marker_index = full_text.rfind("[[STREAM]]")
+        if stream_marker_index >= 0:
+            marker_line_end = full_text.find("\n", stream_marker_index)
+            if marker_line_end >= 0:
+                final_text = full_text[marker_line_end + 1:]
+        document_data = _extract_first_json_object(final_text)
+        if not isinstance(document_data, dict) or not document_data.get("sections"):
+            yield _build_status_marker(
+                event_type="smart_chat_tool",
+                event_key="deep-report",
+                title="深度调研报告",
+                message="报告生成失败：未能解析出有效的文档内容，请重试。",
+                block_kind="tool",
+                status="error",
+            )
+            return
+
+        try:
+            title = str(document_data.get("title") or "深度调研报告").strip() or "深度调研报告"
+            generator = ExportGenerator(data=document_data, doc_type="report")
+            if export_format == "pdf":
+                content_bytes = generator.generate_pdf()
+                filename = f"{title}.pdf"
+                mime_type = "application/pdf"
+            else:
+                content_bytes = generator.generate_word()
+                filename = f"{title}.docx"
+                mime_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            attachment = self._build_chat_export_attachment(filename, content_bytes, mime_type)
+        except Exception as exc:
+            yield _build_status_marker(
+                event_type="smart_chat_tool",
+                event_key="deep-report",
+                title="深度调研报告",
+                message=f"文件导出失败：{type(exc).__name__}: {exc}",
+                block_kind="tool",
+                status="error",
+            )
+            return
+
+        sections = document_data.get("sections") if isinstance(document_data.get("sections"), list) else []
+        visuals = document_data.get("visuals") if isinstance(document_data.get("visuals"), list) else []
+        data_sources = document_data.get("data_sources") if isinstance(document_data.get("data_sources"), list) else []
+        char_count = len(str(document_data.get("summary") or "")) + sum(
+            len(str(section.get("content") or "")) for section in sections if isinstance(section, dict)
+        )
+        yield _build_status_marker(
+            event_type="smart_chat_tool",
+            event_key="deep-report",
+            title="深度调研报告",
+            message=f"报告《{title}》已生成：共 {len(sections)} 章、约 {char_count} 字、{len(visuals)} 个图表、{len(data_sources)} 个数据来源。",
+            block_kind="tool",
+            status="done",
+        )
+        yield self.format_chat_file_marker(attachment) + "\n"
+        yield (
+            f"已完成深度调研报告《{title}》。\n\n"
+            f"- 规模：{len(sections)} 章，约 {char_count} 字\n"
+            f"- 图表：{len(visuals)} 个（数据均来自联网检索事实）\n"
+            f"- 来源：{len(data_sources)} 个公开数据来源，已在文末列出\n\n"
+            f"文件已生成，点击上方附件即可下载。"
+        )
+
+    async def build_agentic_planner_state(
+        self,
+        *,
+        last_user_message: str,
+        inbound_system_prompts: list[str],
+    ) -> AgenticPlannerState:
+        computer_status = await self.computer_use.get_status()
+        computer_tool_enabled = bool(computer_status.get("available"))
+        try:
+            await self.mcp_manager.ensure_started()
+        except Exception as exc:
+            print(f"[WARN] [SmartChat] MCP server 启动失败（忽略，不影响对话）: {exc}")
+        agentic_tools = self.tool_catalog.available_names(
+            {"computer_available": computer_tool_enabled}
+        )
+        supplemental_system_prompts = list(inbound_system_prompts)
+        try:
+            self.skill_manager.reload()
+            matched_skills = self.skill_manager.match(last_user_message)
+            skill_prompt = self.skill_manager.render_skill_prompt(matched_skills)
+            if skill_prompt:
+                supplemental_system_prompts.append(skill_prompt)
+        except Exception as exc:
+            print(f"[WARN] [SmartChat] 技能匹配失败: {exc}")
+        try:
+            related_memories = self.memory_store.search(last_user_message, limit=3)
+            memory_prompt = render_memories_prompt(related_memories)
+            if memory_prompt:
+                supplemental_system_prompts.append(memory_prompt)
+        except Exception as exc:
+            print(f"[WARN] [SmartChat] 记忆检索失败: {exc}")
+        return AgenticPlannerState(
+            supplemental_system_prompts=supplemental_system_prompts,
+            computer_goal_requires_action=_computer_use_request_needs_action(last_user_message),
+            computer_tool_enabled=computer_tool_enabled,
+            agentic_tools=agentic_tools,
+        )
+
+    def build_agentic_planner_messages(
+        self,
+        *,
+        planner_state: AgenticPlannerState,
+        augmented_messages: list[dict[str, Any]],
+        current_time: datetime,
+        need_current_time: bool,
+        time_context: str,
+        force_web_search: bool,
+    ) -> list[dict[str, Any]]:
+        planner_messages = [
+            {
+                "role": "system",
+                "content": self.tool_catalog.render_planner_prompt(
+                    current_time,
+                    allowed_tools=planner_state.agentic_tools,
+                    ctx={"computer_available": planner_state.computer_tool_enabled},
+                    prefer_web_search=force_web_search,
+                ),
+            }
+        ]
+        if need_current_time:
+            planner_messages.append(
+                {
+                    "role": "system",
+                    "content": _format_chat_time_context(current_time, time_context),
+                }
+            )
+        for supplemental_prompt in planner_state.supplemental_system_prompts:
+            if str(supplemental_prompt or "").strip():
+                planner_messages.append({"role": "system", "content": str(supplemental_prompt).strip()})
+        planner_messages.extend(augmented_messages)
+        planner_messages.extend(planner_state.tool_context_messages)
+        return planner_messages
+
+    async def _compact_tool_context_if_needed(
+        self,
+        planner_state: AgenticPlannerState,
+        client: httpx.AsyncClient,
+        *,
+        vllm_url: str,
+        model_id: str,
+        reasoning_depth: Optional[str],
+        top_p: Optional[float],
+    ) -> None:
+        """会话压缩（移植自 openhanako session-compactor 的思路）：
+        工具上下文过长时，用 LLM 把早期的工具调用记录压缩成摘要，保留最近一轮原文。"""
+        messages = planner_state.tool_context_messages
+        if len(messages) <= 4:
+            return
+        total_chars = sum(len(str(msg.get("content") or "")) for msg in messages)
+        if total_chars <= 12000:
+            return
+        old_messages, keep_messages = messages[:-2], messages[-2:]
+        digest_source = "\n\n".join(
+            str(msg.get("content") or "")[:2000] for msg in old_messages
+        )
+        try:
+            summary = await self.request_chat_completion_once(
+                client,
+                vllm_url=vllm_url,
+                model_id=model_id,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": "你是上下文压缩器。把以下工具调用与结果压缩成一份简洁摘要（不超过600字），保留关键事实、数据、路径、结论，丢弃过程性细节。",
+                    },
+                    {"role": "user", "content": digest_source},
+                ],
+                max_tokens=800,
+                reasoning_depth=reasoning_depth,
+                temperature=0.2,
+                top_p=top_p,
+            )
+        except Exception as exc:
+            print(f"[WARN] [SmartChat] 工具上下文压缩失败: {exc}")
+            return
+        summary = (summary or "").strip()
+        if not summary:
+            return
+        planner_state.tool_context_messages = [
+            {"role": "user", "content": f"【此前工具执行摘要】\n{summary}"},
+            *keep_messages,
+        ]
+
+    async def execute_agentic_web_search_tool(
+        self,
+        *,
+        arguments: dict[str, Any],
+        reason: str,
+        tool_round: int,
+        last_user_message: str,
+        search_engine: Optional[str],
+        planner_state: AgenticPlannerState,
+    ) -> tuple[bool, bool, list[str]]:
+        search_query = str(arguments.get("query") or last_user_message or "").strip()
+        if not search_query:
+            return True, False, []
+        try:
+            max_results = max(1, min(8, int(arguments.get("max_results") or 5)))
+        except Exception:
+            max_results = 5
+        status_events = [
+            build_research_status_event(
+                "running",
+                "AI 正在联网检索最新资料...",
+                query=search_query,
+                tool="web_search",
+                round=tool_round + 1,
+            )
+        ]
+        _augmented_prompt, search_meta = await maybe_augment_prompt_with_web_research(
+            last_user_message,
+            scenario="chat",
+            force_search=True,
+            query_override=search_query,
+            search_engine=search_engine,
+        )
+        search_meta = search_meta or {}
+        search_results = list(search_meta.get("results") or [])[:max_results]
+        provider = str(search_meta.get("provider", "") or "")
+        if search_meta.get("enabled") and search_results:
+            planner_state.need_search = True
+            planner_state.collected_web_sources = _merge_web_sources(planner_state.collected_web_sources, search_results)
+            planner_state.research_info = {
+                "enabled": True,
+                "provider": provider,
+                "query": search_meta.get("query", search_query),
+                "results_count": len(planner_state.collected_web_sources),
+                "results": planner_state.collected_web_sources,
+            }
+            status_events.extend(
+                [
+                    build_research_status_event(
+                        "success",
+                        f"AI 通过 web_search 获取到 {len(search_results)} 条最新资料",
+                        query=search_meta.get("query", search_query),
+                        provider=provider,
+                        results_count=len(search_results),
+                        tool="web_search",
+                        reason=reason,
+                    ),
+                    build_research_sources_event(
+                        search_meta.get("query", search_query),
+                        provider,
+                        planner_state.collected_web_sources,
+                    ),
+                ]
+            )
+            planner_state.tool_context_messages.extend(
+                [
+                    _build_tool_call_message(
+                        {
+                            "type": "tool",
+                            "tool": "web_search",
+                            "arguments": {"query": search_query, "max_results": max_results},
+                            "reason": reason,
+                        }
+                    ),
+                    _build_web_search_tool_context_message(
+                        search_meta.get("query", search_query),
+                        provider,
+                        search_results,
+                        intro="以下是 web_search 工具返回的结果，请基于这些结果继续判断是否还需要更多网页工具：\n",
+                    ),
+                ]
+            )
+            return True, True, status_events
+
+        planner_state.tool_context_messages.extend(
+            [
+                _build_tool_call_message(
+                    {
+                        "type": "tool",
+                        "tool": "web_search",
+                        "arguments": {"query": search_query, "max_results": max_results},
+                        "reason": reason,
+                    }
+                ),
+                _build_prefixed_tool_result_message(
+                    "以下是 web_search 工具返回的结果，请基于这些结果继续判断：\n",
+                    (
+                        f"工具结果：web_search\n查询词：{search_query}\n结果：未获得有效公开资料。"
+                        f"\n原因：{search_meta.get('reason', '未知')}"
+                    ),
+                ),
+            ]
+        )
+        status_events.append(
+            build_research_status_event(
+                "fallback",
+                search_meta.get("reason", "联网检索失败，已降级为本地生成"),
+                query=search_meta.get("query", search_query),
+                provider=provider or "自动",
+                results_count=0,
+                tool="web_search",
+                reason=reason,
+            )
+        )
+        return True, False, status_events
+
+    async def execute_agentic_web_fetch_tool(
+        self,
+        *,
+        arguments: dict[str, Any],
+        reason: str,
+        tool_round: int,
+        last_user_message: str,
+        tool_client: httpx.AsyncClient,
+        planner_state: AgenticPlannerState,
+    ) -> tuple[bool, bool, list[str]]:
+        fetch_url = str(arguments.get("url") or "").strip()
+        if not fetch_url:
+            return True, False, []
+        status_events = [
+            build_research_status_event(
+                "running",
+                "AI 正在抓取网页正文...",
+                url=fetch_url,
+                tool="web_fetch",
+                round=tool_round + 1,
+            )
+        ]
+        try:
+            page = await fetch_webpage_excerpt(fetch_url, client=tool_client, max_chars=1800)
+        except Exception as fetch_exc:
+            planner_state.tool_context_messages.extend(
+                [
+                    _build_tool_call_message(
+                        {
+                            "type": "tool",
+                            "tool": "web_fetch",
+                            "arguments": {"url": fetch_url},
+                            "reason": reason,
+                        }
+                    ),
+                    _build_prefixed_tool_result_message(
+                        "以下是 web_fetch 工具返回的结果，请基于这些结果继续判断：\n",
+                        f"工具结果：web_fetch\n链接：{fetch_url}\n结果：抓取失败。",
+                    ),
+                ]
+            )
+            status_events.append(
+                build_research_status_event(
+                    "fallback",
+                    f"网页抓取失败，已跳过：{type(fetch_exc).__name__}: {str(fetch_exc)[:160]}",
+                    url=fetch_url,
+                    tool="web_fetch",
+                    reason=reason,
+                )
+            )
+            return True, False, status_events
+
+        planner_state.need_search = True
+        fetched_source = {
+            "title": page.get("title", "") or fetch_url,
+            "link": page.get("url", fetch_url),
+            "source": "网页抓取",
+            "summary": "",
+            "excerpt": page.get("content", "") or page.get("excerpt", ""),
+            "published_at": "",
+        }
+        planner_state.collected_web_sources = _merge_web_sources(planner_state.collected_web_sources, [fetched_source])
+        planner_state.research_info = {
+            "enabled": True,
+            "provider": "网页抓取",
+            "query": fetch_url,
+            "results_count": len(planner_state.collected_web_sources),
+            "results": planner_state.collected_web_sources,
+        }
+        status_events.extend(
+            [
+                build_research_status_event(
+                    "success",
+                    "AI 已读取网页正文",
+                    url=page.get("url", fetch_url),
+                    title=page.get("title", ""),
+                    tool="web_fetch",
+                    reason=reason,
+                ),
+                build_research_sources_event(
+                    last_user_message or fetch_url,
+                    "网页抓取",
+                    planner_state.collected_web_sources,
+                ),
+            ]
+        )
+        planner_state.tool_context_messages.extend(
+            [
+                _build_tool_call_message(
+                    {
+                        "type": "tool",
+                        "tool": "web_fetch",
+                        "arguments": {"url": fetch_url},
+                        "reason": reason,
+                    }
+                ),
+                _build_web_fetch_tool_context_message(page),
+            ]
+        )
+        return True, True, status_events
+
+    async def execute_agentic_local_system_tool(
+        self,
+        *,
+        arguments: dict[str, Any],
+        last_user_message: str,
+        reason: str,
+        vllm_url: str,
+        model_id: str,
+        reasoning_depth: Optional[str],
+        top_p: Optional[float],
+        local_system_mode: Optional[str],
+    ) -> tuple[bool, list[str], list[dict[str, Any]]]:
+        local_task = str(arguments.get("task") or arguments.get("goal") or last_user_message or "").strip()
+        if not local_task:
+            return False, [], []
+
+        status_events: list[str] = []
+        tool_context_messages: list[dict[str, Any]] = []
+        tool_call_payload = {
+            "type": "tool",
+            "tool": "local_system",
+            "arguments": {"task": local_task},
+            "reason": reason,
+        }
+        status_events.append(
+            _build_local_tool_status_marker(
+                event_key="local-system-plan",
+                message="AI 正在规划本机操作...",
+                status="running",
+            )
+        )
+        plan, planning_logs = await self.plan_local_system_command(
+            local_task,
+            vllm_url=vllm_url,
+            model=model_id,
+            reasoning_depth=reasoning_depth,
+            top_p=top_p,
+            local_system_mode=local_system_mode,
+        )
+        if not plan:
+            failure_message = "没有生成可执行的本机操作计划，请补充更明确的路径、文件名或目标。"
+            status_events.append(
+                _build_local_tool_status_marker(
+                    event_key="local-system-plan",
+                    message=failure_message,
+                    status="error",
+                )
+            )
+            tool_context_messages.extend(
+                [
+                    _build_tool_call_message(tool_call_payload),
+                    _build_local_system_tool_context_message(
+                        user_request=local_task,
+                        plan=None,
+                        command="",
+                        cwd=_get_project_root(),
+                        output=failure_message,
+                        return_code=None,
+                        planning_logs=planning_logs,
+                    ),
+                ]
+            )
+            return True, status_events, tool_context_messages
+
+        if not plan.get("should_execute", False):
+            summary = str(plan.get("summary") or plan.get("reason") or "当前请求不适合直接执行本机命令。").strip()
+            status_events.append(
+                _build_local_tool_status_marker(
+                    event_key="local-system-plan",
+                    message=summary,
+                    status="done",
+                    block_kind="interlude",
+                )
+            )
+            tool_context_messages.extend(
+                [
+                    _build_tool_call_message(tool_call_payload),
+                    _build_local_system_tool_context_message(
+                        user_request=local_task,
+                        plan=plan,
+                        command="",
+                        cwd=str(plan.get("cwd") or _get_project_root()).strip(),
+                        output=summary,
+                        return_code=None,
+                        planning_logs=planning_logs,
+                    ),
+                ]
+            )
+            return True, status_events, tool_context_messages
+
+        command = str(plan.get("command") or "").strip()
+        cwd = str(plan.get("cwd") or _get_project_root()).strip()
+        summary = str(plan.get("summary") or "执行本机操作").strip()
+        command_preview = f"{summary}\n工作目录：{cwd}\n命令：{command}"
+        risk = _classify_local_command_risk(command)
+
+        if not _is_safe_local_command(command, local_system_mode):
+            if risk == "mutation" and _normalize_local_system_mode(local_system_mode) != "operate":
+                failure_message = "这个请求需要更高的本机操作权限。你可以仅本次允许、对当前会话开启操作模式，或直接拒绝。"
+                status_events.append(
+                    _build_local_tool_status_marker(
+                        event_key="local-system-upgrade",
+                        message=failure_message,
+                        status="error",
+                        block_kind="interlude",
+                        title="本机操作授权",
+                        extra_payload={
+                            "confirm_action": "switch_local_system_mode",
+                            "confirm_mode": "operate",
+                            "confirm_once_label": "仅本次允许",
+                            "confirm_label": "本对话不再询问",
+                            "dismiss_label": "拒绝",
+                            "retry_content": local_task,
+                        },
+                    )
+                )
+                tool_context_messages.extend(
+                    [
+                        _build_tool_call_message(tool_call_payload),
+                        _build_local_system_tool_context_message(
+                            user_request=local_task,
+                            plan=plan,
+                            command=command,
+                            cwd=cwd,
+                            output=failure_message,
+                            return_code=1,
+                            planning_logs=planning_logs,
+                        ),
+                    ]
+                )
+                return True, status_events, tool_context_messages
+
+            failure_message = "当前会话模式下已拒绝执行该本机命令。你可以切换到“操作模式”后再试，或换成更明确的安全命令。"
+            status_events.append(
+                _build_local_tool_status_marker(
+                    event_key="local-system-run",
+                    message=failure_message,
+                    status="error",
+                )
+            )
+            tool_context_messages.extend(
+                [
+                    _build_tool_call_message(tool_call_payload),
+                    _build_local_system_tool_context_message(
+                        user_request=local_task,
+                        plan=plan,
+                        command=command,
+                        cwd=cwd,
+                        output=failure_message,
+                        return_code=1,
+                        planning_logs=planning_logs,
+                    ),
+                ]
+            )
+            return True, status_events, tool_context_messages
+
+        status_events.append(
+            _build_local_tool_status_marker(
+                event_key="local-system-run",
+                message=command_preview,
+                status="running",
+            )
+        )
+        return_code, command_output = await self.run_local_system_command(command, cwd=cwd)
+        output_preview = _trim_local_tool_text(command_output)
+        completion_message = command_preview
+        if output_preview:
+            completion_message += f"\n输出：{output_preview}"
+        status_events.append(
+            _build_local_tool_status_marker(
+                event_key="local-system-run",
+                message=completion_message,
+                status="done" if return_code == 0 else "error",
+            )
+        )
+        tool_context_messages.extend(
+            [
+                _build_tool_call_message(tool_call_payload),
+                _build_local_system_tool_context_message(
+                    user_request=local_task,
+                    plan=plan,
+                    command=command,
+                    cwd=cwd,
+                    output=command_output,
+                    return_code=return_code,
+                    planning_logs=planning_logs,
+                    intro="以下是 local_system 工具返回的结果，请基于这些本机执行结果继续判断或直接回答：\n",
+                ),
+            ]
+        )
+        return True, status_events, tool_context_messages
+
+    async def execute_agentic_computer_use_tool(
+        self,
+        *,
+        arguments: dict[str, Any],
+        reason: str,
+        computer_tool_enabled: bool,
+        last_user_message: str,
+        computer_goal_requires_action: bool,
+        computer_goal_completed: bool,
+        last_computer_target: dict[str, Any] | None,
+        last_computer_snapshot: dict[str, Any] | None,
+    ) -> tuple[bool, list[str], list[dict[str, Any]], dict[str, Any]]:
+        status_events: list[str] = []
+        tool_context_messages: list[dict[str, Any]] = []
+        state_updates = {
+            "last_computer_target": last_computer_target,
+            "last_computer_snapshot": last_computer_snapshot,
+            "computer_goal_completed": computer_goal_completed,
+            "supplemental_system_prompts": [],
+        }
+        tool_call_payload = {
+            "type": "tool",
+            "tool": "computer_use",
+            "arguments": arguments,
+            "reason": reason,
+        }
+        if not computer_tool_enabled:
+            failure_message = "当前环境不可用桌面控制能力，无法执行 computer_use。"
+            status_events.append(
+                _build_local_tool_status_marker(
+                    event_key="computer-use-unavailable",
+                    message=failure_message,
+                    status="error",
+                    title="桌面控制",
+                )
+            )
+            tool_context_messages.extend(
+                [
+                    _build_tool_call_message(tool_call_payload),
+                    _build_computer_use_tool_context_message(
+                        operation="unavailable",
+                        error_message=failure_message,
+                    ),
+                ]
+            )
+            return True, status_events, tool_context_messages, state_updates
+
+        operation = str(arguments.get("operation") or "").strip().lower()
+        operation, arguments = _normalize_computer_use_call(
+            operation,
+            arguments,
+            fallback_target=last_computer_target,
+        )
+        tool_call_payload["arguments"] = arguments
+        if not operation:
+            failure_message = "computer_use 缺少 operation 参数。"
+            status_events.append(
+                _build_local_tool_status_marker(
+                    event_key="computer-use-invalid",
+                    message=failure_message,
+                    status="error",
+                    title="桌面控制",
+                )
+            )
+            tool_context_messages.extend(
+                [
+                    _build_tool_call_message(tool_call_payload),
+                    _build_computer_use_tool_context_message(
+                        operation="invalid",
+                        error_message=failure_message,
+                    ),
+                ]
+            )
+            return True, status_events, tool_context_messages, state_updates
+
+        try:
+            if operation == "open_app":
+                app_ref = arguments.get("target") or arguments.get("app") or arguments.get("name") or ""
+                status_events.append(
+                    _build_local_tool_status_marker(
+                        event_key="computer-use-open-app",
+                        message=f"AI 正在打开应用：{str(app_ref or '').strip() or '未命名应用'}",
+                        status="running",
+                        title="桌面控制",
+                    )
+                )
+                launch_result = await self.computer_use.open_app(app_ref)
+                resolved_target = launch_result.get("target") if isinstance(launch_result.get("target"), dict) else None
+                snapshot = None
+                if resolved_target:
+                    try:
+                        snapshot = await self.computer_use.get_app_state(resolved_target)
+                        state_updates["last_computer_target"] = resolved_target
+                        state_updates["last_computer_snapshot"] = snapshot
+                    except ComputerUseError:
+                        snapshot = None
+                status_events.append(
+                    _build_local_tool_status_marker(
+                        event_key="computer-use-open-app",
+                        message=f"已尝试打开应用：{str(app_ref or '').strip() or '未命名应用'}",
+                        status="done",
+                        title="桌面控制",
+                    )
+                )
+                tool_context_messages.extend(
+                    [
+                        _build_tool_call_message(tool_call_payload),
+                        _build_computer_use_tool_context_message(
+                            operation="open_app",
+                            target=resolved_target,
+                            snapshot=snapshot,
+                            action_result=launch_result if isinstance(launch_result, dict) else None,
+                            error_message=str(launch_result.get("warning") or "") if isinstance(launch_result, dict) else "",
+                        ),
+                    ]
+                )
+                return True, status_events, tool_context_messages, state_updates
+
+            if operation == "list_apps":
+                status_events.append(
+                    _build_local_tool_status_marker(
+                        event_key="computer-use-list-apps",
+                        message="AI 正在读取当前已打开窗口...",
+                        status="running",
+                        title="桌面控制",
+                    )
+                )
+                apps = await self.computer_use.list_apps()
+                state_updates["last_computer_snapshot"] = None
+                status_events.append(
+                    _build_local_tool_status_marker(
+                        event_key="computer-use-list-apps",
+                        message="已读取当前桌面窗口列表。",
+                        status="done",
+                        title="桌面控制",
+                    )
+                )
+                tool_context_messages.extend(
+                    [
+                        _build_tool_call_message(tool_call_payload),
+                        _build_computer_use_tool_context_message(
+                            operation="list_apps",
+                            apps=apps,
+                        ),
+                    ]
+                )
+                return True, status_events, tool_context_messages, state_updates
+
+            if operation == "observe_app":
+                target_ref = _extract_computer_target_ref(arguments, fallback_target=last_computer_target)
+                resolved_target = await self.computer_use.resolve_target(target_ref, fallback_target=last_computer_target)
+                status_events.append(
+                    _build_local_tool_status_marker(
+                        event_key="computer-use-observe",
+                        message=f"AI 正在读取窗口：{json.dumps(resolved_target, ensure_ascii=False)}",
+                        status="running",
+                        title="桌面控制",
+                    )
+                )
+                snapshot = await self.computer_use.get_app_state(resolved_target)
+                state_updates["last_computer_target"] = resolved_target
+                state_updates["last_computer_snapshot"] = snapshot
+                status_events.append(
+                    _build_local_tool_status_marker(
+                        event_key="computer-use-observe",
+                        message="已读取窗口状态和界面元素。",
+                        status="done",
+                        title="桌面控制",
+                    )
+                )
+                tool_context_messages.extend(
+                    [
+                        _build_tool_call_message(tool_call_payload),
+                        _build_computer_use_tool_context_message(
+                            operation="observe_app",
+                            target=resolved_target,
+                            snapshot=snapshot,
+                        ),
+                    ]
+                )
+                if computer_goal_requires_action and not computer_goal_completed:
+                    state_updates["supplemental_system_prompts"].append(_computer_use_goal_completion_hint(last_user_message))
+                return True, status_events, tool_context_messages, state_updates
+
+            if operation == "focus_app":
+                target_ref = _extract_computer_target_ref(arguments, fallback_target=last_computer_target)
+                resolved_target = await self.computer_use.resolve_target(target_ref, fallback_target=last_computer_target)
+                status_events.append(
+                    _build_local_tool_status_marker(
+                        event_key="computer-use-focus",
+                        message=f"AI 正在切换桌面操作上下文：{json.dumps(resolved_target, ensure_ascii=False)}",
+                        status="running",
+                        title="桌面控制",
+                    )
+                )
+                snapshot = await self.computer_use.get_app_state(resolved_target)
+                state_updates["last_computer_target"] = resolved_target
+                state_updates["last_computer_snapshot"] = snapshot
+                focus_result = {
+                    "ok": True,
+                    "mode": "background",
+                    "note": "已将目标窗口设为当前桌面操作上下文；当前 provider 不会主动抢占前台焦点。",
+                }
+                status_events.append(
+                    _build_local_tool_status_marker(
+                        event_key="computer-use-focus",
+                        message="已切换桌面操作上下文。",
+                        status="done",
+                        title="桌面控制",
+                    )
+                )
+                tool_context_messages.extend(
+                    [
+                        _build_tool_call_message(tool_call_payload),
+                        _build_computer_use_tool_context_message(
+                            operation="focus_app",
+                            target=resolved_target,
+                            snapshot=snapshot,
+                            action_result=focus_result,
+                        ),
+                    ]
+                )
+                if computer_goal_requires_action and not computer_goal_completed:
+                    state_updates["supplemental_system_prompts"].append(_computer_use_goal_completion_hint(last_user_message))
+                return True, status_events, tool_context_messages, state_updates
+
+            if operation == "act":
+                target_ref = _extract_computer_target_ref(arguments, fallback_target=last_computer_target)
+                resolved_target = await self.computer_use.resolve_target(target_ref, fallback_target=last_computer_target)
+                action_type = str(arguments.get("action") or "").strip()
+                if not action_type:
+                    raise ComputerUseError("ACTION_BLOCKED_BY_POLICY", "computer_use act 缺少 action 参数。")
+                current_snapshot = last_computer_snapshot
+                if not current_snapshot or resolved_target != last_computer_target:
+                    current_snapshot = await self.computer_use.get_app_state(resolved_target)
+                    state_updates["last_computer_target"] = resolved_target
+                    state_updates["last_computer_snapshot"] = current_snapshot
+                action_payload = {"type": action_type}
+                element_id = str(arguments.get("element_id") or arguments.get("elementId") or "").strip()
+                match_text = str(
+                    arguments.get("match_text")
+                    or arguments.get("matchText")
+                    or arguments.get("label")
+                    or arguments.get("text_query")
+                    or arguments.get("query")
+                    or ""
+                ).strip()
+                role_hint = str(arguments.get("role") or arguments.get("role_hint") or arguments.get("roleHint") or "").strip()
+                if element_id or match_text or role_hint:
+                    snapshot_element = self.computer_use.resolve_snapshot_element(
+                        current_snapshot,
+                        element_id=element_id,
+                        match_text=match_text,
+                        role_hint=role_hint,
+                    )
+                    action_payload["elementId"] = str(snapshot_element.get("elementId") or element_id)
+                    action_payload["snapshotElement"] = snapshot_element
+                if current_snapshot and isinstance(current_snapshot.get("display"), dict):
+                    action_payload["snapshotDisplay"] = deepcopy(current_snapshot["display"])
+                if "text" in arguments:
+                    action_payload["text"] = str(arguments.get("text") or "")
+                if "direction" in arguments:
+                    action_payload["direction"] = str(arguments.get("direction") or "")
+                if "amount" in arguments:
+                    try:
+                        action_payload["amount"] = int(arguments.get("amount"))
+                    except Exception:
+                        action_payload["amount"] = 1
+                status_events.append(
+                    _build_local_tool_status_marker(
+                        event_key="computer-use-act",
+                        message=f"AI 正在执行桌面动作：{action_type}",
+                        status="running",
+                        title="桌面控制",
+                    )
+                )
+                action_result = await self.computer_use.perform_action(resolved_target, action_payload)
+                if isinstance(action_result, dict) and action_result.get("ok") and action_type in {
+                    "type_text",
+                    "click_element",
+                    "double_click",
+                    "scroll",
+                }:
+                    state_updates["computer_goal_completed"] = True
+                refreshed_snapshot = await self.computer_use.get_app_state(resolved_target)
+                state_updates["last_computer_target"] = resolved_target
+                state_updates["last_computer_snapshot"] = refreshed_snapshot
+                status_events.append(
+                    _build_local_tool_status_marker(
+                        event_key="computer-use-act",
+                        message=f"桌面动作已完成：{action_type}",
+                        status="done",
+                        title="桌面控制",
+                    )
+                )
+                tool_context_messages.extend(
+                    [
+                        _build_tool_call_message(tool_call_payload),
+                        _build_computer_use_tool_context_message(
+                            operation="act",
+                            target=resolved_target,
+                            snapshot=refreshed_snapshot,
+                            action={
+                                "type": action_type,
+                                **({"elementId": action_payload.get("elementId")} if action_payload.get("elementId") else {}),
+                                **({"matchText": match_text} if match_text else {}),
+                                **({"role": role_hint} if role_hint else {}),
+                                **({"text": action_payload.get("text")} if "text" in action_payload else {}),
+                                **({"direction": action_payload.get("direction")} if "direction" in action_payload else {}),
+                                **({"amount": action_payload.get("amount")} if "amount" in action_payload else {}),
+                            },
+                            action_result=action_result,
+                        ),
+                    ]
+                )
+                return True, status_events, tool_context_messages, state_updates
+
+            failure_message = f"暂不支持的 computer_use 操作：{operation}"
+            status_events.append(
+                _build_local_tool_status_marker(
+                    event_key="computer-use-invalid",
+                    message=failure_message,
+                    status="error",
+                    title="桌面控制",
+                )
+            )
+            tool_context_messages.extend(
+                [
+                    _build_tool_call_message(tool_call_payload),
+                    _build_computer_use_tool_context_message(
+                        operation=operation,
+                        error_message=failure_message,
+                    ),
+                ]
+            )
+            return True, status_events, tool_context_messages, state_updates
+        except ComputerUseError as exc:
+            failure_message = f"{exc.code}: {str(exc)}"
+            status_events.append(
+                _build_local_tool_status_marker(
+                    event_key="computer-use-error",
+                    message=failure_message,
+                    status="error",
+                    title="桌面控制",
+                )
+            )
+            tool_context_messages.extend(
+                [
+                    _build_tool_call_message(tool_call_payload),
+                    _build_computer_use_tool_context_message(
+                        operation=operation,
+                        target=state_updates["last_computer_target"],
+                        snapshot=state_updates["last_computer_snapshot"],
+                        error_message=failure_message,
+                    ),
+                ]
+            )
+            return True, status_events, tool_context_messages, state_updates
+
+    async def execute_computer_use_auto_act_fallback(
+        self,
+        *,
+        last_user_message: str,
+        last_computer_target: dict[str, Any] | None,
+        last_computer_snapshot: dict[str, Any] | None,
+    ) -> tuple[list[str], list[dict[str, Any]], dict[str, Any]]:
+        status_events: list[str] = []
+        tool_context_messages: list[dict[str, Any]] = []
+        state_updates = {
+            "last_computer_snapshot": last_computer_snapshot,
+            "computer_goal_completed": False,
+        }
+        fallback_input_text = _extract_requested_input_text(last_user_message)
+        if not (fallback_input_text and last_computer_target and last_computer_snapshot):
+            return status_events, tool_context_messages, state_updates
+
+        try:
+            snapshot_element = self.computer_use.resolve_snapshot_element(
+                last_computer_snapshot,
+                role_hint="edit",
+            )
+            action_payload = {
+                "type": "type_text",
+                "elementId": str(snapshot_element.get("elementId") or ""),
+                "snapshotElement": snapshot_element,
+                "text": fallback_input_text,
+            }
+            if isinstance(last_computer_snapshot.get("display"), dict):
+                action_payload["snapshotDisplay"] = deepcopy(last_computer_snapshot["display"])
+            status_events.append(
+                _build_local_tool_status_marker(
+                    event_key="computer-use-auto-act",
+                    message=f"AI 正在补全未完成的输入动作：{fallback_input_text}",
+                    status="running",
+                    title="桌面控制",
+                )
+            )
+            action_result = await self.computer_use.perform_action(last_computer_target, action_payload)
+            refreshed_snapshot = await self.computer_use.get_app_state(last_computer_target)
+            state_updates["last_computer_snapshot"] = refreshed_snapshot
+            state_updates["computer_goal_completed"] = bool(isinstance(action_result, dict) and action_result.get("ok"))
+            status_events.append(
+                _build_local_tool_status_marker(
+                    event_key="computer-use-auto-act",
+                    message=f"已自动补全输入动作：{fallback_input_text}",
+                    status="done" if state_updates["computer_goal_completed"] else "error",
+                    title="桌面控制",
+                )
+            )
+            tool_context_messages.extend(
+                [
+                    _build_tool_call_message(
+                        {
+                            "type": "tool",
+                            "tool": "computer_use",
+                            "arguments": {
+                                "operation": "act",
+                                "target": last_computer_target,
+                                "action": "type_text",
+                                "element_id": action_payload["elementId"],
+                                "text": fallback_input_text,
+                            },
+                            "reason": "planner 未完成最终输入动作，后端根据当前窗口快照执行兜底补全。",
+                        }
+                    ),
+                    _build_computer_use_tool_context_message(
+                        operation="act",
+                        target=last_computer_target,
+                        snapshot=refreshed_snapshot,
+                        action={
+                            "type": "type_text",
+                            "elementId": action_payload["elementId"],
+                            "role": "edit",
+                            "text": fallback_input_text,
+                        },
+                        action_result=action_result if isinstance(action_result, dict) else None,
+                    ),
+                ]
+            )
+        except ComputerUseError as exc:
+            status_events.append(
+                _build_local_tool_status_marker(
+                    event_key="computer-use-auto-act",
+                    message=f"自动补全输入失败：{exc.code}: {str(exc)}",
+                    status="error",
+                    title="桌面控制",
+                )
+            )
+        return status_events, tool_context_messages, state_updates
+
     async def stream_smart_chat(
         self,
         messages: list,
@@ -2154,32 +3019,31 @@ JSON 格式：
         )
         heuristic_search_query = (last_user_message or "").strip()
 
-        tool_context_messages: list[dict] = []
-        supplemental_system_prompts: list[str] = list(inbound_system_prompts)
-        collected_web_sources: list[dict] = []
+        planner_state = await self.build_agentic_planner_state(
+            last_user_message=last_user_message,
+            inbound_system_prompts=inbound_system_prompts,
+        )
 
         if last_user_message and normalized_web_search_mode == "agentic":
             try:
                 async with httpx.AsyncClient(timeout=45.0, follow_redirects=True) as tool_client:
-                    for tool_round in range(3):
-                        planner_messages = [
-                            {
-                                "role": "system",
-                                "content": _build_agentic_web_tool_prompt(
-                                    current_time,
-                                    prefer_web_search=force_web_search,
-                                ),
-                            }
-                        ]
-                        if need_current_time:
-                            planner_messages.append(
-                                {
-                                    "role": "system",
-                                    "content": _format_chat_time_context(current_time, time_context),
-                                }
-                            )
-                        planner_messages.extend(augmented_messages)
-                        planner_messages.extend(tool_context_messages)
+                    for tool_round in range(12 if planner_state.computer_tool_enabled else 8):
+                        await self._compact_tool_context_if_needed(
+                            planner_state,
+                            tool_client,
+                            vllm_url=vllm_url,
+                            model_id=model_id,
+                            reasoning_depth=reasoning_depth,
+                            top_p=top_p,
+                        )
+                        planner_messages = self.build_agentic_planner_messages(
+                            planner_state=planner_state,
+                            augmented_messages=augmented_messages,
+                            current_time=current_time,
+                            need_current_time=need_current_time,
+                            time_context=time_context,
+                            force_web_search=force_web_search,
+                        )
 
                         planner_text = await self.request_chat_completion_once(
                             tool_client,
@@ -2197,6 +3061,16 @@ JSON 格式：
 
                         result_type = str(planner_result.get("type", "") or "").strip().lower()
                         if result_type == "final":
+                            if (
+                                planner_state.computer_tool_enabled
+                                and planner_state.computer_goal_requires_action
+                                and planner_state.tool_context_messages
+                                and not planner_state.computer_goal_completed
+                                and planner_state.computer_force_continue_count < 2
+                            ):
+                                planner_state.supplemental_system_prompts.append(_computer_use_goal_completion_hint(last_user_message))
+                                planner_state.computer_force_continue_count += 1
+                                continue
                             break
                         if result_type != "tool":
                             break
@@ -2208,411 +3082,161 @@ JSON 格式：
                             arguments = {}
 
                         if tool_name == "web_search":
-                            search_query = str(arguments.get("query") or last_user_message or "").strip()
-                            if not search_query:
-                                break
-                            max_results = max(1, min(8, int(arguments.get("max_results") or 5)))
-                            yield build_research_status_event(
-                                "running",
-                                "AI 正在联网检索最新资料...",
-                                query=search_query,
-                                tool="web_search",
-                                round=tool_round + 1,
-                            )
-                            _augmented_prompt, search_meta = await maybe_augment_prompt_with_web_research(
-                                last_user_message,
-                                scenario="chat",
-                                force_search=True,
-                                query_override=search_query,
-                                search_engine=search_engine,
-                            )
-                            search_meta = search_meta or {}
-                            search_results = list(search_meta.get("results") or [])[:max_results]
-                            provider = str(search_meta.get("provider", "") or "")
-                            if search_meta.get("enabled") and search_results:
-                                need_search = True
-                                collected_web_sources = _merge_web_sources(collected_web_sources, search_results)
-                                research_info = {
-                                    "enabled": True,
-                                    "provider": provider,
-                                    "query": search_meta.get("query", search_query),
-                                    "results_count": len(collected_web_sources),
-                                    "results": collected_web_sources,
-                                }
-                                yield build_research_status_event(
-                                    "success",
-                                    f"AI 通过 web_search 获取到 {len(search_results)} 条最新资料",
-                                    query=search_meta.get("query", search_query),
-                                    provider=provider,
-                                    results_count=len(search_results),
-                                    tool="web_search",
-                                    reason=reason,
-                                )
-                                yield build_research_sources_event(
-                                    search_meta.get("query", search_query),
-                                    provider,
-                                    collected_web_sources,
-                                )
-                                tool_context_messages.extend(
-                                    [
-                                        {
-                                            "role": "assistant",
-                                            "content": json.dumps(
-                                                {
-                                                    "type": "tool",
-                                                    "tool": "web_search",
-                                                    "arguments": {"query": search_query, "max_results": max_results},
-                                                    "reason": reason,
-                                                },
-                                                ensure_ascii=False,
-                                            ),
-                                        },
-                                        {
-                                            "role": "user",
-                                            "content": (
-                                                "以下是 web_search 工具返回的结果，请基于这些结果继续判断是否还需要更多网页工具：\n"
-                                                + _format_web_search_tool_result(
-                                                    search_meta.get("query", search_query),
-                                                    provider,
-                                                    search_results,
-                                                )
-                                            ),
-                                        },
-                                    ]
-                                )
-                                continue
-
-                            yield build_research_status_event(
-                                "fallback",
-                                search_meta.get("reason", "联网检索失败，已降级为本地生成"),
-                                query=search_meta.get("query", search_query),
-                                provider=provider or "自动",
-                                results_count=0,
-                                tool="web_search",
+                            handled, should_continue, status_events = await self.execute_agentic_web_search_tool(
+                                arguments=arguments,
                                 reason=reason,
+                                tool_round=tool_round,
+                                last_user_message=last_user_message,
+                                search_engine=search_engine,
+                                planner_state=planner_state,
                             )
-                            tool_context_messages.extend(
-                                [
-                                    {
-                                        "role": "assistant",
-                                        "content": json.dumps(
-                                            {
-                                                "type": "tool",
-                                                "tool": "web_search",
-                                                "arguments": {"query": search_query, "max_results": max_results},
-                                                "reason": reason,
-                                            },
-                                            ensure_ascii=False,
-                                        ),
-                                    },
-                                    {
-                                        "role": "user",
-                                        "content": (
-                                            f"以下是 web_search 工具返回的结果，请基于这些结果继续判断：\n"
-                                            f"工具结果：web_search\n查询词：{search_query}\n结果：未获得有效公开资料。"
-                                            f"\n原因：{search_meta.get('reason', '未知')}"
-                                        ),
-                                    },
-                                ]
-                            )
+                            if not handled:
+                                break
+                            for status_event in status_events:
+                                yield status_event
+                            if should_continue:
+                                continue
                             break
 
                         if tool_name == "web_fetch":
-                            fetch_url = str(arguments.get("url") or "").strip()
-                            if not fetch_url:
-                                break
-                            yield build_research_status_event(
-                                "running",
-                                "AI 正在抓取网页正文...",
-                                url=fetch_url,
-                                tool="web_fetch",
-                                round=tool_round + 1,
-                            )
-                            try:
-                                page = await fetch_webpage_excerpt(fetch_url, client=tool_client, max_chars=1800)
-                            except Exception as fetch_exc:
-                                yield build_research_status_event(
-                                    "fallback",
-                                    f"网页抓取失败，已跳过：{type(fetch_exc).__name__}: {str(fetch_exc)[:160]}",
-                                    url=fetch_url,
-                                    tool="web_fetch",
-                                    reason=reason,
-                                )
-                                tool_context_messages.extend(
-                                    [
-                                        {
-                                            "role": "assistant",
-                                            "content": json.dumps(
-                                                {
-                                                    "type": "tool",
-                                                    "tool": "web_fetch",
-                                                    "arguments": {"url": fetch_url},
-                                                    "reason": reason,
-                                                },
-                                                ensure_ascii=False,
-                                            ),
-                                        },
-                                        {
-                                            "role": "user",
-                                            "content": (
-                                                f"以下是 web_fetch 工具返回的结果，请基于这些结果继续判断：\n"
-                                                f"工具结果：web_fetch\n链接：{fetch_url}\n结果：抓取失败。"
-                                            ),
-                                        },
-                                    ]
-                                )
-                                break
-
-                            need_search = True
-                            fetched_source = {
-                                "title": page.get("title", "") or fetch_url,
-                                "link": page.get("url", fetch_url),
-                                "source": "网页抓取",
-                                "summary": "",
-                                "excerpt": page.get("content", "") or page.get("excerpt", ""),
-                                "published_at": "",
-                            }
-                            collected_web_sources = _merge_web_sources(collected_web_sources, [fetched_source])
-                            research_info = {
-                                "enabled": True,
-                                "provider": "网页抓取",
-                                "query": fetch_url,
-                                "results_count": len(collected_web_sources),
-                                "results": collected_web_sources,
-                            }
-                            yield build_research_status_event(
-                                "success",
-                                "AI 已读取网页正文",
-                                url=page.get("url", fetch_url),
-                                title=page.get("title", ""),
-                                tool="web_fetch",
+                            handled, should_continue, status_events = await self.execute_agentic_web_fetch_tool(
+                                arguments=arguments,
                                 reason=reason,
+                                tool_round=tool_round,
+                                last_user_message=last_user_message,
+                                tool_client=tool_client,
+                                planner_state=planner_state,
                             )
-                            yield build_research_sources_event(
-                                last_user_message or fetch_url,
-                                "网页抓取",
-                                collected_web_sources,
-                            )
-                            tool_context_messages.extend(
-                                [
-                                    {
-                                        "role": "assistant",
-                                        "content": json.dumps(
-                                            {
-                                                "type": "tool",
-                                                "tool": "web_fetch",
-                                                "arguments": {"url": fetch_url},
-                                                "reason": reason,
-                                            },
-                                            ensure_ascii=False,
-                                        ),
-                                    },
-                                    {
-                                        "role": "user",
-                                        "content": (
-                                            "以下是 web_fetch 工具返回的结果，请基于这些网页正文继续回答：\n"
-                                            + _format_web_fetch_tool_result(page)
-                                        ),
-                                    },
-                                ]
-                            )
+                            if not handled:
+                                break
+                            for status_event in status_events:
+                                yield status_event
+                            if should_continue:
+                                continue
                             continue
 
                         if tool_name == "local_system":
-                            local_task = str(arguments.get("task") or arguments.get("goal") or last_user_message or "").strip()
-                            if not local_task:
-                                break
-                            tool_call_payload = {
-                                "type": "tool",
-                                "tool": "local_system",
-                                "arguments": {"task": local_task},
-                                "reason": reason,
-                            }
-                            yield _build_local_tool_status_marker(
-                                event_key="local-system-plan",
-                                message="AI 正在规划本机操作...",
-                                status="running",
-                            )
-                            plan, planning_logs = await self.plan_local_system_command(
-                                local_task,
+                            handled, status_events, new_tool_context_messages = await self.execute_agentic_local_system_tool(
+                                arguments=arguments,
+                                last_user_message=last_user_message,
+                                reason=reason,
                                 vllm_url=vllm_url,
-                                model=model_id,
+                                model_id=model_id,
                                 reasoning_depth=reasoning_depth,
                                 top_p=top_p,
                                 local_system_mode=local_system_mode,
                             )
-                            if not plan:
-                                failure_message = "没有生成可执行的本机操作计划，请补充更明确的路径、文件名或目标。"
-                                yield _build_local_tool_status_marker(
-                                    event_key="local-system-plan",
-                                    message=failure_message,
-                                    status="error",
-                                )
-                                tool_context_messages.extend(
-                                    [
-                                        {"role": "assistant", "content": json.dumps(tool_call_payload, ensure_ascii=False)},
-                                        {
-                                            "role": "user",
-                                            "content": (
-                                                "以下是 local_system 工具返回的结果，请基于这些结果继续判断：\n"
-                                                + _format_local_system_tool_result(
-                                                    user_request=local_task,
-                                                    plan=None,
-                                                    command="",
-                                                    cwd=_get_project_root(),
-                                                    output=failure_message,
-                                                    return_code=None,
-                                                    planning_logs=planning_logs,
-                                                )
-                                            ),
-                                        },
-                                    ]
-                                )
-                                continue
+                            if not handled:
+                                break
+                            for status_event in status_events:
+                                yield status_event
+                            planner_state.tool_context_messages.extend(new_tool_context_messages)
+                            continue
 
-                            if not plan.get("should_execute", False):
-                                summary = str(plan.get("summary") or plan.get("reason") or "当前请求不适合直接执行本机命令。").strip()
-                                yield _build_local_tool_status_marker(
-                                    event_key="local-system-plan",
-                                    message=summary,
-                                    status="done",
-                                    block_kind="interlude",
-                                )
-                                tool_context_messages.extend(
-                                    [
-                                        {"role": "assistant", "content": json.dumps(tool_call_payload, ensure_ascii=False)},
-                                        {
-                                            "role": "user",
-                                            "content": (
-                                                "以下是 local_system 工具返回的结果，请基于这些结果继续判断：\n"
-                                                + _format_local_system_tool_result(
-                                                    user_request=local_task,
-                                                    plan=plan,
-                                                    command="",
-                                                    cwd=str(plan.get("cwd") or _get_project_root()).strip(),
-                                                    output=summary,
-                                                    return_code=None,
-                                                    planning_logs=planning_logs,
-                                                )
-                                            ),
-                                        },
-                                    ]
-                                )
-                                continue
-
-                            command = str(plan.get("command") or "").strip()
-                            cwd = str(plan.get("cwd") or _get_project_root()).strip()
-                            summary = str(plan.get("summary") or "执行本机操作").strip()
-                            command_preview = f"{summary}\n工作目录：{cwd}\n命令：{command}"
-                            risk = _classify_local_command_risk(command)
-
-                            if not _is_safe_local_command(command, local_system_mode):
-                                if risk == "mutation" and _normalize_local_system_mode(local_system_mode) != "operate":
-                                    failure_message = "这个请求需要更高的本机操作权限。你可以仅本次允许、对当前会话开启操作模式，或直接拒绝。"
-                                    yield _build_local_tool_status_marker(
-                                        event_key="local-system-upgrade",
-                                        message=failure_message,
-                                        status="error",
-                                        block_kind="interlude",
-                                        title="本机操作授权",
-                                        extra_payload={
-                                            "confirm_action": "switch_local_system_mode",
-                                            "confirm_mode": "operate",
-                                            "confirm_once_label": "仅本次允许",
-                                            "confirm_label": "本对话不再询问",
-                                            "dismiss_label": "拒绝",
-                                            "retry_content": local_task,
-                                        },
-                                    )
-                                    tool_context_messages.extend(
-                                        [
-                                            {"role": "assistant", "content": json.dumps(tool_call_payload, ensure_ascii=False)},
-                                            {
-                                                "role": "user",
-                                                "content": (
-                                                    "以下是 local_system 工具返回的结果，请基于这些结果继续判断：\n"
-                                                    + _format_local_system_tool_result(
-                                                        user_request=local_task,
-                                                        plan=plan,
-                                                        command=command,
-                                                        cwd=cwd,
-                                                        output=failure_message,
-                                                        return_code=1,
-                                                        planning_logs=planning_logs,
-                                                    )
-                                                ),
-                                            },
-                                        ]
-                                    )
-                                    continue
-                                failure_message = "当前会话模式下已拒绝执行该本机命令。你可以切换到“操作模式”后再试，或换成更明确的安全命令。"
-                                yield _build_local_tool_status_marker(
-                                    event_key="local-system-run",
-                                    message=failure_message,
-                                    status="error",
-                                )
-                                tool_context_messages.extend(
-                                    [
-                                        {"role": "assistant", "content": json.dumps(tool_call_payload, ensure_ascii=False)},
-                                        {
-                                            "role": "user",
-                                            "content": (
-                                                "以下是 local_system 工具返回的结果，请基于这些结果继续判断：\n"
-                                                + _format_local_system_tool_result(
-                                                    user_request=local_task,
-                                                    plan=plan,
-                                                    command=command,
-                                                    cwd=cwd,
-                                                    output=failure_message,
-                                                    return_code=1,
-                                                    planning_logs=planning_logs,
-                                                )
-                                            ),
-                                        },
-                                    ]
-                                )
-                                continue
-
-                            yield _build_local_tool_status_marker(
-                                event_key="local-system-run",
-                                message=command_preview,
-                                status="running",
+                        if tool_name == "computer_use":
+                            handled, status_events, new_tool_context_messages, computer_state = await self.execute_agentic_computer_use_tool(
+                                arguments=arguments,
+                                reason=reason,
+                                computer_tool_enabled=planner_state.computer_tool_enabled,
+                                last_user_message=last_user_message,
+                                computer_goal_requires_action=planner_state.computer_goal_requires_action,
+                                computer_goal_completed=planner_state.computer_goal_completed,
+                                last_computer_target=planner_state.last_computer_target,
+                                last_computer_snapshot=planner_state.last_computer_snapshot,
                             )
-                            return_code, command_output = await self.run_local_system_command(command, cwd=cwd)
-                            output_preview = _trim_local_tool_text(command_output)
-                            completion_message = command_preview
-                            if output_preview:
-                                completion_message += f"\n输出：{output_preview}"
-                            yield _build_local_tool_status_marker(
-                                event_key="local-system-run",
-                                message=completion_message,
-                                status="done" if return_code == 0 else "error",
+                            if not handled:
+                                break
+                            for status_event in status_events:
+                                yield status_event
+                            planner_state.tool_context_messages.extend(new_tool_context_messages)
+                            planner_state.last_computer_target = computer_state.get("last_computer_target")
+                            planner_state.last_computer_snapshot = computer_state.get("last_computer_snapshot")
+                            planner_state.computer_goal_completed = bool(computer_state.get("computer_goal_completed"))
+                            planner_state.supplemental_system_prompts.extend(computer_state.get("supplemental_system_prompts") or [])
+                            continue
+
+                        if self.mcp_manager.is_mcp_tool(tool_name):
+                            mcp_ctx = BuiltinToolContext(
+                                project_root=_get_project_root(),
+                                local_system_mode=local_system_mode or "auto",
+                                user_request=last_user_message,
+                                mcp_manager=self.mcp_manager,
                             )
-                            tool_context_messages.extend(
-                                [
-                                    {"role": "assistant", "content": json.dumps(tool_call_payload, ensure_ascii=False)},
-                                    {
-                                        "role": "user",
-                                        "content": (
-                                            "以下是 local_system 工具返回的结果，请基于这些本机执行结果继续判断或直接回答：\n"
-                                            + _format_local_system_tool_result(
-                                                user_request=local_task,
-                                                plan=plan,
-                                                command=command,
-                                                cwd=cwd,
-                                                output=command_output,
-                                                return_code=return_code,
-                                                planning_logs=planning_logs,
-                                            )
-                                        ),
-                                    },
-                                ]
+                            handled, status_events, new_tool_context_messages = await self.mcp_manager.execute_mcp_tool(
+                                tool_name,
+                                arguments=arguments,
+                                reason=reason,
+                                ctx=mcp_ctx,
                             )
+                            if not handled:
+                                break
+                            for status_event in status_events:
+                                yield status_event
+                            planner_state.tool_context_messages.extend(new_tool_context_messages)
+                            continue
+
+                        if is_builtin_tool(tool_name):
+                            builtin_ctx = BuiltinToolContext(
+                                project_root=_get_project_root(),
+                                local_system_mode=local_system_mode or "auto",
+                                user_request=last_user_message,
+                                skill_manager=self.skill_manager,
+                                memory_store=self.memory_store,
+                                mcp_manager=self.mcp_manager,
+                                workflow_dirs=[
+                                    Path(__file__).resolve().parent.parent / "workflows",
+                                    Path(_get_project_root()) / ".worksurface-data" / "workflows",
+                                ],
+                                todo_items=planner_state.todo_items,
+                                run_command=lambda command, cwd: self.run_local_system_command(command, cwd=cwd),
+                                llm_call=lambda sub_messages: self.request_chat_completion_once(
+                                    tool_client,
+                                    vllm_url=vllm_url,
+                                    model_id=model_id,
+                                    messages=sub_messages,
+                                    max_tokens=1200,
+                                    reasoning_depth=reasoning_depth,
+                                    temperature=actual_temperature,
+                                    top_p=top_p,
+                                ),
+                            )
+                            handled, status_events, new_tool_context_messages = await execute_builtin_tool(
+                                tool_name,
+                                arguments=arguments,
+                                reason=reason,
+                                ctx=builtin_ctx,
+                            )
+                            if not handled:
+                                break
+                            for status_event in status_events:
+                                yield status_event
+                            planner_state.tool_context_messages.extend(new_tool_context_messages)
                             continue
 
                         break
             except Exception as exc:
                 print(f"[ERROR] [SmartChat] agentic 工具决策失败: {exc}")
+
+            if (
+                planner_state.computer_tool_enabled
+                and planner_state.computer_goal_requires_action
+                and not planner_state.computer_goal_completed
+                and planner_state.last_computer_target
+                and planner_state.last_computer_snapshot
+            ):
+                status_events, new_tool_context_messages, computer_state = await self.execute_computer_use_auto_act_fallback(
+                    last_user_message=last_user_message,
+                    last_computer_target=planner_state.last_computer_target,
+                    last_computer_snapshot=planner_state.last_computer_snapshot,
+                )
+                for status_event in status_events:
+                    yield status_event
+                planner_state.tool_context_messages.extend(new_tool_context_messages)
+                planner_state.last_computer_snapshot = computer_state.get("last_computer_snapshot")
+                planner_state.computer_goal_completed = bool(computer_state.get("computer_goal_completed"))
+
+            research_info = planner_state.research_info
+            need_search = planner_state.need_search
 
         elif last_user_message and normalized_web_search_mode != "disabled":
             try:
@@ -2643,7 +3267,7 @@ JSON 格式：
                             )
                         injected = _inject_text_into_last_user_message(augmented_messages, augmented_prompt)
                         if injected:
-                            supplemental_system_prompts.append(
+                            planner_state.supplemental_system_prompts.append(
                                 "以下联网检索资料是本轮回答的最新事实基线。"
                                 "凡涉及当前动态、政策、数据、现状、趋势、时间点的表述，必须优先依据这些资料回答；"
                                 "如果资料不足，请明确保持谨慎，不要用过时记忆覆盖最新资料。"
@@ -2813,24 +3437,26 @@ JSON 格式：
         outbound_messages = [{"role": "system", "content": system_prompt}]
         if runtime_context_prompt:
             outbound_messages.append({"role": "system", "content": runtime_context_prompt})
-        for supplemental_prompt in supplemental_system_prompts:
+        for supplemental_prompt in planner_state.supplemental_system_prompts:
             if str(supplemental_prompt or "").strip():
                 outbound_messages.append({"role": "system", "content": supplemental_prompt})
-        if tool_context_messages:
+        if planner_state.tool_context_messages:
             outbound_messages.append(
                 {
                     "role": "system",
                     "content": (
-                        "如果后续消息中包含 web_search、web_fetch 或 local_system 的工具结果，它们就是本轮回答可用的真实外部信息。"
+                        "如果后续消息中包含 web_search、web_fetch、local_system 或 computer_use 的工具结果，它们就是本轮回答可用的真实外部信息。"
                         "凡涉及现状、动态、数据、政策、时间点或网页内容的表述，优先依据网页工具结果回答；"
                         "凡涉及当前机器环境、目录结构、文件状态、命令输出的表述，优先依据 local_system 结果回答；"
+                        "凡涉及桌面窗口、界面元素、输入结果、按钮状态的表述，优先依据 computer_use 结果回答；"
+                        "不要复述、引用或输出之前消息里的工具 JSON。"
                         "若资料不足，请明确保持谨慎，不要编造。"
                     ),
                 }
             )
         outbound_messages.extend(augmented_messages)
-        if tool_context_messages:
-            outbound_messages.extend(tool_context_messages)
+        if planner_state.tool_context_messages:
+            outbound_messages.extend(planner_state.tool_context_messages)
 
         safe_max_tokens = normalize_max_tokens(
             max_tokens,
@@ -2876,6 +3502,7 @@ JSON 格式：
 
                     preview_buffer = ""
                     usage_payload = None
+                    suppress_raw_stream = bool(planner_state.tool_context_messages)
                     async for line in response.aiter_lines():
                         if not line.startswith("data: "):
                             continue
@@ -2901,12 +3528,14 @@ JSON 格式：
                                 break
                         if reasoning_text:
                             yield build_reasoning_event(reasoning_text)
-                        if raw_text:
+                        if raw_text and not suppress_raw_stream:
                             yield raw_text
                         if finish_reason:
                             break
 
-                    final_output = strip_thinking_output(preview_buffer).strip()
+                    final_output = _sanitize_assistant_final_output(preview_buffer)
+                    if not final_output and planner_state.tool_context_messages:
+                        final_output = "已根据工具结果完成本轮处理。"
                     if final_output:
                         yield build_stream_event("final", replace=True)
                         async for final_chunk in stream_text_incrementally(final_output):
@@ -3117,6 +3746,21 @@ JSON 格式：
 
         messages = await self.prepare_chat_messages_with_attachments(messages, effective_attachments, vllm_url, model=resolved_model)
         export_format = self.detect_chat_export_format(last_user_text)
+        # 长文报告类导出需求（如"3万字市场调研报告+联网真实数据+导出word"）走深度调研流水线：
+        # 规划 → 分章联网检索 → 事实提取 → 分章写作 → 组装导出，而非把对话内容做单次整理导出
+        if chat_intent == "general_chat" and export_format and self._is_deep_report_request(last_user_text, export_format):
+            async for chunk in self._run_deep_report_export(
+                last_user_text,
+                export_format,
+                vllm_url=vllm_url,
+                model=resolved_model,
+                reasoning_depth=reasoning_depth,
+                temperature=temperature,
+                top_p=top_p,
+                search_engine=search_engine,
+            ):
+                yield chunk
+            return
         if chat_intent == "general_chat" and export_format:
             yield _build_status_marker(event_type="smart_chat_tool", event_key="export-artifact", title="导出生成", message=f"正在整理内容并生成{export_format.upper()}文件，请稍候。", block_kind="tool", status="running")
             try:

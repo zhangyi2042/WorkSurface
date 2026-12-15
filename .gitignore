@@ -40,6 +40,10 @@ memory/
 .agents/
 .claude/
 
+# Python cache
+__pycache__/
+*.pyc
+
 # Generated files
 next-env.d.ts
 
@@ -52,3 +56,11 @@ package-lock.json
 
 # Word documents (调研报告等)
 *.docx
+
+# Runtime data
+.worksurface-data/
+backend/generated_media/
+backend/uploads/
+backend/chat_history/
+backend/report_studio/workspaces/
+backend/report_studio/galleries/

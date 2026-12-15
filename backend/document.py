@@ -9,7 +9,21 @@ from typing import AsyncGenerator, Optional
 import httpx
 from fastapi import HTTPException
 
+from local_command_policy import (
+    classify_local_command_risk as _classify_local_command_risk,
+    is_safe_local_command as _is_safe_local_command,
+    normalize_local_system_mode as _normalize_local_system_mode,
+)
 from ppt_slide_ir import normalize_slide_ir_document
+from shared_vllm import (
+    DEFAULT_MODEL_ID,
+    DEFAULT_VLLM_URL,
+    build_vllm_models_url_candidates,
+    get_configured_model_id,
+    normalize_vllm_base_url,
+    resolve_model_id as _resolve_model_id,
+    resolve_model_id_async as _shared_resolve_model_id_async,
+)
 from web_research import (
     maybe_augment_prompt_with_web_research,
     build_research_status_event,
@@ -17,51 +31,32 @@ from web_research import (
     fetch_webpage_excerpt,
     should_use_web_research,
 )
-
-
-# 默认 vLLM 地址（全局统一默认值，其他模块应从此处导入）
-DEFAULT_VLLM_URL = "http://192.168.78.125:8000/v1"
-# 默认使用的模型 ID（当 vLLM 无法返回可用模型时的最终兑底）
-DEFAULT_MODEL_ID = "qwen3.6-27b"
-
-
-def get_configured_model_id() -> str:
-    return (os.environ.get("VLLM_MODEL") or "").strip()
-
-
-def _resolve_model_id(model: Optional[str]) -> str:
-    """同步版本：当未指定模型时返回硬编码默认值（仅用于无法 await 的场景）"""
-    return (model or "").strip() or get_configured_model_id() or DEFAULT_MODEL_ID
+from reasoning_utils import (
+    DEFAULT_MIN_OUTPUT_TOKENS,
+    DEFAULT_OUTPUT_TOKEN_SAFETY_MARGIN,
+    DEFAULT_VLLM_CONTEXT_LIMIT,
+    apply_reasoning_depth_settings as _shared_apply_reasoning_depth_settings,
+    clone_messages as _clone_messages,
+    estimate_text_token_count as _estimate_text_token_count,
+    extract_text_from_message_content as _extract_text_from_message_content,
+    move_system_messages_to_front as _move_system_messages_to_front,
+    normalize_max_tokens as _shared_normalize_max_tokens,
+    with_no_think_instruction,
+)
+from stream_output import (
+    build_reasoning_event,
+    build_stream_event,
+    extract_content_from_chunk,
+    flush_think_buffer,
+    sanitize_chat_final_output,
+    stream_text_incrementally,
+    strip_thinking_output,
+)
 
 
 async def resolve_model_id_async(model: Optional[str], vllm_url: Optional[str] = None) -> str:
     """异步版本：当未指定模型时，优先从 vLLM 查询可用模型列表中的第一个"""
-    specified = (model or "").strip()
-    if specified:
-        return specified
-
-    configured_model = get_configured_model_id()
-    if configured_model:
-        return configured_model
-
-    models_urls = build_vllm_models_url_candidates(vllm_url)
-    try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            for models_url in models_urls:
-                resp = await client.get(models_url)
-                if resp.status_code != 200:
-                    print(f"[Model] 模型列表地址不可用: {models_url} -> HTTP {resp.status_code}")
-                    continue
-                payload = resp.json()
-                models = payload.get("data") if isinstance(payload, dict) else None
-                if isinstance(models, list) and models:
-                    first_id = str(models[0].get("id") or "").strip()
-                    if first_id:
-                        print(f"[Model] 动态解析模型: {first_id} from {models_url}")
-                        return first_id
-    except Exception as e:
-        print(f"[Model] 动态获取模型失败，回退到默认模型: {e}")
-    return DEFAULT_MODEL_ID
+    return await _shared_resolve_model_id_async(model, vllm_url, log=print)
 
 ASSISTANT_NAME = "深界智能"
 ASSISTANT_POSITIONING = "全能型办公场景文档处理专家"
@@ -341,318 +336,18 @@ def _should_force_safe_local_fallback(plan: dict | None) -> bool:
     return action_type in {"check_network_scanner", "check_network", "ensure_network_scanner"}
 
 
-def _normalize_local_system_mode(mode: Optional[str]) -> str:
-    return "operate" if str(mode or "").strip().lower() == "operate" else "auto"
-
-
-def _classify_local_command_risk(command: str) -> str:
-    normalized = (command or "").strip().lower()
-    if not normalized:
-        return "unknown"
-
-    blocked_patterns = [
-        r"\bremove-item\b",
-        r"\bdel\b",
-        r"\berase\b",
-        r"\brd\b",
-        r"\bformat(?:\.com)?\s+(?:[a-z]:|/fs:)",
-        r"\bshutdown\b",
-        r"\brestart-computer\b",
-        r"\bstop-process\b",
-        r"\btaskkill\b",
-        r"\bset-executionpolicy\b",
-        r"\binvoke-webrequest\b",
-        r"\binvoke-restmethod\b",
-        r"\bcurl\b",
-        r"\bwget\b",
-        r"\bstart-process\b",
-        r"\bcmd(\.exe)?\b",
-        r"\bpowershell\s+-encodedcommand\b",
-        r"\bgit\s+reset\b",
-        r"\bgit\s+clean\b",
-        r"\bscp\b",
-        r"\bssh\b",
-        r"\bnet\s+user\b",
-        r"\breg\s+add\b",
-        r"\breg\s+delete\b",
-    ]
-    for pattern in blocked_patterns:
-        if re.search(pattern, normalized):
-            return "dangerous"
-
-    safe_starters = [
-        "get-childitem",
-        "get-item",
-        "get-location",
-        "test-path",
-        "get-command",
-        "where.exe",
-        "python ",
-        "python.exe ",
-        "node ",
-        "node.exe ",
-        "npm.cmd ",
-        "npm ",
-        "$env:",
-        "[environment]::",
-        "dir ",
-        "resolve-path",
-        "get-content",
-        "get-netipconfiguration",
-        "get-netadapter",
-        "test-netconnection",
-        "ping ",
-        "get-pnpdevice",
-        "get-printer",
-        "get-service",
-        "get-ciminstance",
-        "write-output",
-        "select-string",
-        "arp ",
-        "get-smbshare",
-        "get-smbmapping",
-        "get-wmiobject",
-        "gwmi ",
-        "ipconfig",
-        "nslookup",
-        "net view",
-        "git status",
-        "git diff",
-        "git log",
-        "git show",
-    ]
-    if any(normalized.startswith(prefix) for prefix in safe_starters):
-        return "safe"
-
-    mutation_starters = [
-        "copy-item",
-        "move-item",
-        "new-item",
-        "rename-item",
-        "set-content",
-        "add-content",
-        "ni ",
-        "mkdir ",
-        "md ",
-        "copy ",
-        "move ",
-        "robocopy ",
-        "net use ",
-        "git checkout ",
-        "git switch ",
-    ]
-    mutation_patterns = [
-        r"\badd-printer\b",
-        r"\badd-printerport\b",
-    ]
-    if any(normalized.startswith(prefix) for prefix in mutation_starters) or any(re.search(pattern, normalized) for pattern in mutation_patterns):
-        return "mutation"
-
-    return "unknown"
-
-
-def _is_safe_local_command(command: str, local_system_mode: Optional[str] = "auto") -> bool:
-    risk = _classify_local_command_risk(command)
-    mode = _normalize_local_system_mode(local_system_mode)
-    if risk in {"dangerous", "unknown"}:
-        return False
-    if mode == "operate":
-        return risk in {"safe", "mutation"}
-    return risk == "safe"
-
-
-THINK_CLOSE = "</think>"
-THINK_OPEN = "<think>"
-THINK_START_PATTERNS = [
-    "Here's a thinking process",
-    "Here is a thinking process",
-    "Let me think",
-    "Thinking process",
-    "My thought process",
-    "1. **Analyze",
-    "1. **Identify",
-    "1. **Understand",
-    "1. **Draft",
-    "1. **Review",
-    "1. **Final",
-    "2. **Draft",
-    "2. **Review",
-    "3. **Final",
-]
-THINK_LINE_PATTERNS = [
-    re.compile(r"^\*[^*]{3,}\*", re.IGNORECASE),
-    re.compile(r"^\[.*\]$", re.IGNORECASE),
-    re.compile(r"^\s*\d+\.\s+\*\*(?:Analyze|Identify|Draft|Drafting|Review|Final Check|Final Polish|Construct Final Response|Output Generation)", re.IGNORECASE),
-    re.compile(r"^\s*\*\*(?:Role|Task|Topic|Format|Length|Language|Constraint|Key concepts?|Key points?|Draft|Drafting|Refining|Idea|Result):\*\*.*$", re.IGNORECASE),
-    re.compile(r"^\s*[*-]\s+\*\*(?:Role|Task|Topic|Format|Length|Language|Constraint|Key concepts?|Key points?|Draft|Drafting|Refining|Idea|Result):\*\*.*$", re.IGNORECASE),
-    re.compile(r"^\s*[*-]\s+\*(?:Topic|Format|Length|Language|Constraint|Key concepts?|Key points?|Draft|Drafting|Refining|Idea|Result)\*:\s*.*$", re.IGNORECASE),
-    re.compile(r"^\s*\*(?:Self-correction|Refinement|Note|Result)\*:\s*.*$", re.IGNORECASE),
-    re.compile(r"^(?:output matches|all aligned|all constraints|proceeds?|proceeding|ready to (?:output|generate)|draft is ready|will output|the draft|the response)", re.IGNORECASE),
-    re.compile(r"^(?:structure check|format check|content check|quality check|final check|tone check|word count)", re.IGNORECASE),
-    re.compile(r"^[-•]\s*(?:para|section|paragraph|part|step)\s*\d", re.IGNORECASE),
-    re.compile(r"^\*\(?(?:done|complete|finished|ready)\.?\)\*$", re.IGNORECASE),
-    re.compile(r"^->", re.IGNORECASE),
-]
-FINAL_ANSWER_LINE_PATTERNS = [
-    re.compile(r"^\s*(?:text|final answer|answer|output)\s*:\s*(.+)$", re.IGNORECASE),
-    re.compile(r"^\s*(?:最终答案|最终输出|正文|回答|输出)\s*[：:]\s*(.+)$", re.IGNORECASE),
-]
-FINAL_SECTION_PATTERNS = [
-    re.compile(
-        r"^\s*\d+\.\s+\*\*(?:Final Output(?: Generation)?|Construct Final Response|Final Polish|Final Verification(?: against Constraints)?)\*\.?:?\*?\s*$",
-        re.IGNORECASE | re.MULTILINE,
-    ),
-    re.compile(r"^\s*(?:output generation|final answer|final output)\.?\s*$", re.IGNORECASE | re.MULTILINE),
-]
-REASONING_BOOKKEEPING_PATTERNS = [
-    re.compile(r"^(?:count(?: check)?|word count(?: check)?|character count|total\s*:)", re.IGNORECASE),
-    re.compile(r"^(?:ready\.?|proceeds?\.?|perfect\.?|matches perfectly\.?|all aligned\.?|output matches\.?)$", re.IGNORECASE),
-    re.compile(r"^(?:final verification|self-correction|refinement|done|draft generation)", re.IGNORECASE),
-    re.compile(r"^\[done\]$", re.IGNORECASE),
-]
-CHAT_META_LINE_PATTERNS = [
-    re.compile(r"^(?:important rules?|determine response strategy)[:：]?\s*$", re.IGNORECASE),
-    re.compile(r"^(?:acknowledge the question directly|clarify that as an ai|keep it concise).*", re.IGNORECASE),
-    re.compile(r"^(?:do not say|based on your query|just answer directly|i(?:'| a)?m analy[sz]ing).*", re.IGNORECASE),
-    re.compile(r"^(?:用户(?:在|正)?询问|用户问询|用户问到|用户问的是).*$"),
-    re.compile(r"^(?:根据系统提示|结合系统提示|按照系统提示|依据系统提示).*$"),
-    re.compile(r"^(?:我的名字是|身份定位是|我需要直接回答|不要解释思考过程|不要使用markdown标题|不要使用emoji|语气专业客观|构建回答|回答如下|最终回答如下).*$"),
-]
-DEFAULT_VLLM_CONTEXT_LIMIT = 196000
-DEFAULT_OUTPUT_TOKEN_SAFETY_MARGIN = 2048
-DEFAULT_MIN_OUTPUT_TOKENS = 256
-NO_THINK_INSTRUCTION = (
-    "Do not output any thinking process, reasoning trace, self-correction notes, or <think> tags. "
-    "Reply directly with the final answer only."
-)
-DEFAULT_REASONING_DEPTH = "medium"
-REASONING_DEPTH_OPTIONS = {
-    "off": {
-        "enable_thinking": False,
-        "thinking_token_budget": 0,
-        "reasoning_effort": "low",
-    },
-    "low": {
-        "enable_thinking": True,
-        "thinking_token_budget": 2048,
-        "reasoning_effort": "low",
-    },
-    "medium": {
-        "enable_thinking": True,
-        "thinking_token_budget": 8192,
-        "reasoning_effort": "medium",
-    },
-    "high": {
-        "enable_thinking": True,
-        "thinking_token_budget": 16384,
-        "reasoning_effort": "high",
-    },
-}
-
-
-def with_no_think_instruction(prompt: str) -> str:
-    text = (prompt or "").strip()
-    if not text:
-        return NO_THINK_INSTRUCTION
-    if NO_THINK_INSTRUCTION in text:
-        return text
-    return f"{text}\n\n{NO_THINK_INSTRUCTION}"
-
-
-def normalize_reasoning_depth(reasoning_depth: Optional[str]) -> str:
-    normalized = str(reasoning_depth or "").strip().lower()
-    if normalized in REASONING_DEPTH_OPTIONS:
-        return normalized
-    return DEFAULT_REASONING_DEPTH
-
-
 def apply_reasoning_depth_settings(
     payload: dict,
     reasoning_depth: Optional[str],
     *,
     include_reasoning: bool = True,
 ) -> dict:
-    outbound_messages = payload.get("messages")
-    if isinstance(outbound_messages, list):
-        normalized_messages = _move_system_messages_to_front(outbound_messages)
-        payload["messages"] = normalized_messages
-        role_sequence = [
-            str(message.get("role", "") or "").strip().lower()
-            for message in normalized_messages
-            if isinstance(message, dict)
-        ]
-        if role_sequence:
-            print(f"[ChatPayloadRoles] {role_sequence}")
-    config = REASONING_DEPTH_OPTIONS[normalize_reasoning_depth(reasoning_depth)]
-    chat_template_kwargs = payload.get("chat_template_kwargs")
-    if not isinstance(chat_template_kwargs, dict):
-        chat_template_kwargs = {}
-    chat_template_kwargs["enable_thinking"] = config["enable_thinking"]
-    payload["chat_template_kwargs"] = chat_template_kwargs
-    payload["reasoning_effort"] = config["reasoning_effort"]
-    payload["thinking_token_budget"] = config["thinking_token_budget"]
-    payload["include_reasoning"] = bool(include_reasoning and config["enable_thinking"])
-    return payload
-
-
-STREAM_EVENT_MARKER = "[[STREAM]]"
-REASONING_EVENT_MARKER = "[[REASONING]]"
-
-
-def build_stream_event(phase: str, *, replace: bool = False) -> str:
-    payload = {"type": "stream_phase", "phase": phase, "replace": replace}
-    return f"{STREAM_EVENT_MARKER}{json.dumps(payload, ensure_ascii=False)}\n"
-
-
-def build_reasoning_event(content: str, *, replace: bool = False) -> str:
-    payload = {"type": "reasoning_delta", "content": content, "replace": replace}
-    return f"{REASONING_EVENT_MARKER}{json.dumps(payload, ensure_ascii=False)}\n"
-
-
-async def stream_text_incrementally(text: str, *, chunk_size: int = 24) -> AsyncGenerator[str, None]:
-    normalized = text or ""
-    if not normalized:
-        return
-    safe_chunk_size = max(1, chunk_size)
-    for start in range(0, len(normalized), safe_chunk_size):
-        yield normalized[start : start + safe_chunk_size]
-        await asyncio.sleep(0)
-
-
-def normalize_vllm_base_url(vllm_url: Optional[str] = None) -> str:
-    raw = (vllm_url or DEFAULT_VLLM_URL).strip().rstrip("/")
-    if not raw:
-        raw = DEFAULT_VLLM_URL.rstrip("/")
-    if raw.endswith("/models"):
-        return raw[:-len("/models")]
-    if raw.endswith("/chat/completions"):
-        return raw[:-len("/chat/completions")]
-    if raw.endswith("/completions"):
-        return raw[:-len("/completions")]
-    return raw
-
-
-def build_vllm_models_url_candidates(vllm_url: Optional[str] = None) -> list[str]:
-    base_url = normalize_vllm_base_url(vllm_url)
-    candidates: list[str] = []
-    if base_url.endswith("/v1"):
-        candidates.append(f"{base_url}/models")
-    else:
-        candidates.append(f"{base_url}/v1/models")
-        candidates.append(f"{base_url}/models")
-
-    deduped: list[str] = []
-    seen: set[str] = set()
-    for candidate in candidates:
-        normalized = candidate.rstrip("/")
-        if normalized and normalized not in seen:
-            seen.add(normalized)
-            deduped.append(normalized)
-    return deduped
-
-
-def _estimate_text_token_count(text: str) -> int:
-    return max(1, len(text or ""))
+    return _shared_apply_reasoning_depth_settings(
+        payload,
+        reasoning_depth,
+        include_reasoning=include_reasoning,
+        log=print,
+    )
 
 
 def normalize_max_tokens(
@@ -663,513 +358,14 @@ def normalize_max_tokens(
     safety_margin: int = DEFAULT_OUTPUT_TOKEN_SAFETY_MARGIN,
     min_output_tokens: int = DEFAULT_MIN_OUTPUT_TOKENS,
 ) -> int:
-    try:
-        requested = int(requested_max_tokens or 0)
-    except (TypeError, ValueError):
-        requested = 0
-    if requested <= 0:
-        requested = 4096
-
-    remaining = context_limit - max(estimated_input_tokens, 0) - safety_margin
-    allowed = max(min_output_tokens, remaining)
-    safe_value = min(requested, allowed)
-    if safe_value != requested:
-        print(
-            f"[TokenClamp] requested={requested} estimated_input={estimated_input_tokens} "
-            f"context_limit={context_limit} -> using={safe_value}"
-        )
-    return safe_value
-
-
-def strip_thinking_output(content: str) -> str:
-    text = (content or "").strip()
-    if not text:
-        return ""
-
-    text = re.sub(r"<think>[\s\S]*?</think>\s*", "", text, flags=re.IGNORECASE)
-
-    if THINK_CLOSE.lower() in text.lower():
-        close_match = re.search(r"</think>", text, flags=re.IGNORECASE)
-        if close_match:
-            text = text[close_match.end():].lstrip()
-
-    stripped = text.lstrip()
-    if _starts_with_thinking_preamble(stripped):
-        best_candidate = _extract_best_actual_content_candidate(stripped)
-        if best_candidate:
-            stripped = best_candidate
-
-    return stripped.strip()
-
-
-def _starts_with_thinking_preamble(text: str) -> bool:
-    stripped = (text or "").lstrip()
-    if not stripped:
-        return False
-
-    lowered = stripped.lower()
-    for pattern in THINK_START_PATTERNS:
-        if lowered.startswith(pattern.lower()):
-            return True
-
-    first_non_empty_line = next((line.strip() for line in stripped.splitlines() if line.strip()), "")
-    return _is_reasoning_line(first_non_empty_line)
-
-
-def _is_reasoning_line(line: str) -> bool:
-    stripped = (line or "").strip()
-    if not stripped:
-        return False
-    return any(pattern.match(stripped) for pattern in THINK_LINE_PATTERNS)
-
-
-def _is_actual_content_line(line: str) -> bool:
-    stripped = (line or "").strip()
-    if not stripped or _is_reasoning_line(stripped):
-        return False
-    if _looks_like_character_count_line(stripped) or _looks_like_bookkeeping_line(stripped):
-        return False
-
-    labeled_answer = _extract_labeled_answer_line(stripped)
-    if labeled_answer:
-        return True
-
-    if re.search(r"[\u4e00-\u9fff\u3040-\u30ff]", stripped):
-        return True
-
-    if re.match(r"^[#>\-\*\d]", stripped) and len(stripped) >= 8:
-        return True
-
-    if (
-        len(stripped) >= 60
-        and not re.match(r"^[#>\-\*\d]", stripped)
-        and not re.match(r"^[A-Z][a-z]+(?:\s+[A-Za-z][A-Za-z'-]*){0,6}:?$", stripped)
-        and not re.search(
-            r"\b(?:thinking process|analyze|identify|draft|drafting|review|constraint|final check|final polish|output generation|request|topic|format|language|key concepts?|key points?|internal monologue|self-correction|result)\b",
-            stripped,
-            re.IGNORECASE,
-        )
-    ):
-        return True
-
-    return False
-
-
-def _looks_like_character_count_line(line: str) -> bool:
-    stripped = (line or "").strip()
-    if not stripped:
-        return False
-    if re.search(r"(?:^|[^A-Za-z])\(\d+\)", stripped) and len(re.findall(r"\(\d+\)", stripped)) >= 3:
-        return True
-    if re.search(r"\b\d+\s*(?:chars?|characters?)\b", stripped, re.IGNORECASE):
-        return True
-    return False
-
-
-def _looks_like_bookkeeping_line(line: str) -> bool:
-    stripped = (line or "").strip()
-    if not stripped:
-        return False
-    return any(pattern.match(stripped) for pattern in REASONING_BOOKKEEPING_PATTERNS)
-
-
-def _looks_like_chat_meta_line(line: str) -> bool:
-    stripped = (line or "").strip()
-    if not stripped:
-        return False
-    return any(pattern.match(stripped) for pattern in CHAT_META_LINE_PATTERNS)
-
-
-def _strip_answer_metadata(text: str) -> str:
-    stripped = (text or "").strip()
-    if not stripped:
-        return ""
-    stripped = re.sub(r"\s*\(\s*\d+\s*(?:chars?|characters?)[^)]*\)\s*(?:->.*)?$", "", stripped, flags=re.IGNORECASE)
-    stripped = re.sub(r"\s*[\(（]\d+[\)）]\s*$", "", stripped)
-    stripped = re.sub(r"\s*->\s*(?:matches perfectly|perfect|all aligned).*$", "", stripped, flags=re.IGNORECASE)
-    return stripped.strip(" -:\t")
-
-
-def _extract_labeled_answer_line(line: str) -> str:
-    stripped = (line or "").strip()
-    if not stripped:
-        return ""
-    for pattern in FINAL_ANSWER_LINE_PATTERNS:
-        match = pattern.match(stripped)
-        if match:
-            return _strip_answer_metadata(match.group(1))
-    return ""
-
-
-def _extract_labeled_final_answer(text: str) -> str:
-    lines = text.splitlines()
-    for index, raw_line in enumerate(lines):
-        labeled_answer = _extract_labeled_answer_line(raw_line)
-        if not labeled_answer:
-            continue
-
-        collected = [labeled_answer]
-        for follow_line in lines[index + 1 :]:
-            stripped = follow_line.strip()
-            if not stripped:
-                break
-            if _is_reasoning_line(stripped) or _looks_like_bookkeeping_line(stripped) or _looks_like_character_count_line(stripped):
-                break
-            next_labeled = _extract_labeled_answer_line(stripped)
-            if next_labeled:
-                collected.append(next_labeled)
-                continue
-            if _is_actual_content_line(stripped):
-                collected.append(_strip_answer_metadata(stripped))
-                continue
-            break
-
-        candidate = "\n".join(part for part in collected if part).strip()
-        if candidate:
-            return candidate
-
-    return ""
-
-
-def _collect_actual_content_blocks(text: str) -> list[str]:
-    blocks: list[str] = []
-    current_block: list[str] = []
-    pending_blank = False
-
-    def flush_block() -> None:
-        nonlocal current_block, pending_blank
-        if not current_block:
-            return
-        while current_block and not current_block[-1]:
-            current_block.pop()
-        block = "\n".join(current_block).strip()
-        if block:
-            blocks.append(block)
-        current_block = []
-        pending_blank = False
-
-    for raw_line in text.splitlines():
-        stripped = raw_line.strip()
-        if not stripped:
-            if current_block:
-                pending_blank = True
-            continue
-        if _is_reasoning_line(stripped) or _looks_like_bookkeeping_line(stripped) or _looks_like_character_count_line(stripped):
-            flush_block()
-            continue
-
-        if pending_blank and current_block:
-            current_block.append("")
-            pending_blank = False
-
-        labeled_answer = _extract_labeled_answer_line(stripped)
-        if labeled_answer:
-            current_block.append(labeled_answer)
-            continue
-        if _is_actual_content_line(stripped):
-            current_block.append(_strip_answer_metadata(stripped))
-            continue
-
-        flush_block()
-
-    flush_block()
-    return blocks
-
-
-def _score_actual_content_candidate(text: str) -> float:
-    normalized = (text or "").strip()
-    if not normalized:
-        return float("-inf")
-
-    lines = [line.strip() for line in normalized.splitlines() if line.strip()]
-    if not lines:
-        return float("-inf")
-
-    chinese_chars = len(re.findall(r"[\u4e00-\u9fff]", normalized))
-    actual_lines = sum(1 for line in lines if _is_actual_content_line(line))
-    reasoning_lines = sum(
-        1
-        for line in lines
-        if _is_reasoning_line(line) or _looks_like_bookkeeping_line(line) or _looks_like_character_count_line(line)
+    return _shared_normalize_max_tokens(
+        requested_max_tokens,
+        estimated_input_tokens=estimated_input_tokens,
+        context_limit=context_limit,
+        safety_margin=safety_margin,
+        min_output_tokens=min_output_tokens,
+        log=print,
     )
-    paragraph_breaks = normalized.count("\n\n")
-    sentence_breaks = len(re.findall(r"[。！？；.!?;]", normalized))
-
-    score = float(chinese_chars)
-    score += len(normalized) * 0.2
-    score += actual_lines * 30
-    score += paragraph_breaks * 60
-    score += sentence_breaks * 8
-    score -= reasoning_lines * 160
-
-    if len(lines) == 1:
-        score -= 120
-    if len(normalized) < 200:
-        score -= 240
-
-    return score
-
-
-def _find_actual_response_start(text: str) -> int:
-    lines = text.splitlines(keepends=True)
-    offset = 0
-    saw_reasoning = False
-
-    for line in lines:
-        stripped = line.strip()
-        if not stripped:
-            offset += len(line)
-            continue
-
-        if _is_reasoning_line(stripped):
-            saw_reasoning = True
-            offset += len(line)
-            continue
-
-        if saw_reasoning and _is_actual_content_line(stripped):
-            return offset
-
-        if not saw_reasoning:
-            return 0
-
-        offset += len(line)
-
-    return 0
-
-
-def _extract_best_actual_content_candidate(text: str) -> str:
-    candidates: list[str] = []
-
-    labeled_answer = _extract_labeled_final_answer(text)
-    if labeled_answer:
-        candidates.append(labeled_answer)
-
-    response_start = _find_actual_response_start(text)
-    if response_start > 0:
-        candidates.append(text[response_start:].lstrip())
-
-    final_markers: list[re.Match[str]] = []
-    for pattern in FINAL_SECTION_PATTERNS:
-        final_markers.extend(pattern.finditer(text))
-    for marker in final_markers:
-        candidate = text[marker.end():].strip()
-        if candidate:
-            candidates.append(candidate)
-        labeled_candidate = _extract_labeled_final_answer(candidate)
-        if labeled_candidate:
-            candidates.append(labeled_candidate)
-
-    candidates.extend(_collect_actual_content_blocks(text))
-
-    if not candidates:
-        return ""
-
-    deduped_candidates: list[str] = []
-    seen: set[str] = set()
-    for candidate in candidates:
-        normalized = candidate.strip()
-        if not normalized or normalized in seen:
-            continue
-        seen.add(normalized)
-        deduped_candidates.append(normalized)
-
-    if not deduped_candidates:
-        return ""
-
-    best_candidate = max(deduped_candidates, key=_score_actual_content_candidate)
-    normalized_blocks = _collect_actual_content_blocks(best_candidate)
-    if normalized_blocks:
-        return max(normalized_blocks, key=_score_actual_content_candidate)
-    return best_candidate
-
-
-def _extract_explicit_final_output(text: str) -> str:
-    return _extract_best_actual_content_candidate(text)
-
-
-def _extract_trailing_actual_content(text: str) -> str:
-    blocks = _collect_actual_content_blocks(text)
-    if not blocks:
-        return ""
-    return blocks[-1]
-
-
-def _collapse_chat_repetition(text: str) -> str:
-    normalized = (text or "").strip()
-    if not normalized:
-        return ""
-
-    paragraphs = [part.strip() for part in re.split(r"\n\s*\n", normalized) if part.strip()]
-    deduped_paragraphs: list[str] = []
-    for paragraph in paragraphs:
-        if deduped_paragraphs and deduped_paragraphs[-1] == paragraph:
-            continue
-        deduped_paragraphs.append(paragraph)
-
-    if len(deduped_paragraphs) % 2 == 0:
-        half = len(deduped_paragraphs) // 2
-        if deduped_paragraphs[:half] == deduped_paragraphs[half:]:
-            deduped_paragraphs = deduped_paragraphs[:half]
-
-    lines = []
-    previous_line = ""
-    for raw_line in "\n\n".join(deduped_paragraphs).splitlines():
-        stripped = raw_line.strip()
-        if stripped and stripped == previous_line:
-            continue
-        lines.append(raw_line)
-        previous_line = stripped if stripped else previous_line
-
-    return "\n".join(lines).strip()
-
-
-def sanitize_chat_final_output(content: str) -> str:
-    cleaned = strip_thinking_output(content)
-    if not cleaned:
-        return ""
-
-    filtered_lines: list[str] = []
-    for raw_line in cleaned.splitlines():
-        stripped = raw_line.strip()
-        if not stripped:
-            if filtered_lines and filtered_lines[-1] != "":
-                filtered_lines.append("")
-            continue
-        if _looks_like_chat_meta_line(stripped):
-            continue
-        filtered_lines.append(stripped)
-
-    normalized = "\n".join(filtered_lines).strip()
-    if not normalized:
-        return ""
-
-    return _collapse_chat_repetition(normalized)
-
-
-def flush_think_buffer(think_state: dict) -> str:
-    buffered = str((think_state or {}).get("buffer") or "").strip()
-    if not buffered:
-        return ""
-    return strip_thinking_output(buffered).strip()
-
-
-def _is_possible_think_prefix(text: str) -> bool:
-    """判断当前缓冲内容是否仍可能是思考标签/提示语的前缀。"""
-    stripped = (text or "").lstrip()
-    if not stripped:
-        return True
-
-    lowered = stripped.lower()
-    if THINK_OPEN.lower().startswith(lowered):
-        return True
-
-    for pattern in THINK_START_PATTERNS:
-        pattern_lower = pattern.lower()
-        if pattern_lower.startswith(lowered):
-            return True
-
-    first_line = lowered.splitlines()[0].strip() if lowered.splitlines() else lowered
-    if any(
-        candidate.lower().startswith(first_line)
-        for candidate in THINK_START_PATTERNS
-        if first_line
-    ):
-        return True
-
-    if re.match(r"^\d+\.\s+\*\*[a-z\s:_-]*$", first_line):
-        return True
-    if re.match(r"^[*-]\s+\*\*[a-z\s:_-]*$", first_line):
-        return True
-
-    return False
-
-
-def extract_content_from_chunk(chunk: dict, think_state: dict) -> str:
-    """从流式 chunk 中提取 content，过滤思考标签和无标签思考过程。
-    think_state 需包含 {'phase': 'unknown', 'buffer': ''}。"""
-    delta = chunk.get("choices", [{}])[0].get("delta", {}) if chunk.get("choices") else {}
-    # 跳过 reasoning_content（Qwen3 等模型的独立思考字段）
-    if delta.get("reasoning_content"):
-        return ""
-    text = delta.get("content", "") or ""
-    if not text:
-        return ""
-
-    phase = think_state.get("phase", "unknown")
-
-    # ── yield 模式：已确认后续都是实际内容 ──
-    if phase == "yield":
-        # 仍处理可能出现的 `<think>...</think>` 块
-        if THINK_OPEN in text:
-            si = text.find(THINK_OPEN)
-            before = text[:si]
-            after = text[si + len(THINK_OPEN):]
-            ei = after.find(THINK_CLOSE)
-            if ei != -1:
-                return before + after[ei + len(THINK_CLOSE):]
-            think_state["phase"] = "skip"
-            return before
-        return text
-
-    # ── skip 模式：跳过思考内容，等待 </think> ──
-    if phase == "skip":
-        think_state.setdefault("buffer", "")
-        think_state["buffer"] += text
-        buffered_text = think_state["buffer"]
-
-        ei = buffered_text.find(THINK_CLOSE)
-        if ei != -1:
-            think_state["phase"] = "yield"
-            think_state["buffer"] = ""
-            return buffered_text[ei + len(THINK_CLOSE):]
-
-        return ""
-
-    # ── unknown 模式：缓冲直到能判断 ──
-    think_state.setdefault("buffer", "")
-    think_state["buffer"] += text
-    buf = think_state["buffer"]
-
-    # 检查是否包含 `<think>...</think>`（完整或部分）
-    if THINK_OPEN in buf:
-        si = buf.find(THINK_OPEN)
-        before = buf[:si]
-        after = buf[si + len(THINK_OPEN):]
-        ei = after.find(THINK_CLOSE)
-        if ei != -1:
-            think_state["phase"] = "yield"
-            think_state["buffer"] = ""
-            return before + after[ei + len(THINK_CLOSE):]
-        think_state["phase"] = "skip"
-        return before
-
-    # 检查是否包含无标签思考开头
-    buf_stripped = buf.lstrip()
-    first_non_empty_line = next((line.strip() for line in buf_stripped.splitlines() if line.strip()), "")
-    for pat in THINK_START_PATTERNS:
-        if buf_stripped.lower().startswith(pat.lower()):
-            think_state["phase"] = "skip"
-            return ""
-    if first_non_empty_line and _is_reasoning_line(first_non_empty_line):
-        think_state["phase"] = "skip"
-        return ""
-
-    # 检查是否包含 `</think>`（无 `<think>` 的思考结束）
-    if THINK_CLOSE in buf:
-        ei = buf.find(THINK_CLOSE)
-        think_state["phase"] = "yield"
-        think_state["buffer"] = ""
-        return buf[ei + len(THINK_CLOSE):]
-
-    # 如果当前缓冲已经不可能是思考前缀，则视为正常正文并立即放行。
-    # 这是为了避免普通回答在 unknown 阶段被一直缓存，前端长期停留在“思考中”。
-    if not _is_possible_think_prefix(buf):
-        think_state["phase"] = "yield"
-        think_state["buffer"] = ""
-        return buf
-
-    # 缓冲还不够，无法判断
-    return ""
 
 
 CHAT_TIME_KEYWORDS = [
@@ -1178,45 +374,307 @@ CHAT_TIME_KEYWORDS = [
     "几月几日", "星期几", "周几", "日期", "时间", "时刻",
 ]
 
-
-def _clone_messages(messages: list) -> list:
-    """避免修改到调用方传入的原始消息对象。"""
-    return [msg.copy() if isinstance(msg, dict) else msg for msg in messages]
+_CN_DIGITS = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
 
 
-def _move_system_messages_to_front(messages: list) -> list:
-    """兼容部分 OpenAI/vLLM 实现：system message 必须且仅能位于首条。"""
-    system_contents: list[str] = []
-    non_system_messages: list[dict] = []
-    for message in _clone_messages(messages):
-        if not isinstance(message, dict):
+def _parse_chinese_number(text: str) -> Optional[int]:
+    text = text.strip()
+    if not text:
+        return None
+    if "十" in text:
+        left, _, right = text.partition("十")
+        tens = _CN_DIGITS.get(left, 1) if left else 1
+        ones = _CN_DIGITS.get(right, 0) if right else 0
+        if tens is None or ones is None:
+            return None
+        return tens * 10 + ones
+    if len(text) == 1:
+        return _CN_DIGITS.get(text)
+    return None
+
+
+def _extract_requested_word_count(text: str) -> Optional[int]:
+    """从用户提示中解析明确要求的字数（如“两万字”“1.5万字”“5000字”），返回字数或 None。"""
+    if not text:
+        return None
+    match = re.search(r"(\d+(?:\.\d+)?)\s*万\s*字", text)
+    if match:
+        return min(int(float(match.group(1)) * 10000), 100000)
+    match = re.search(r"([一二两三四五六七八九十]{1,3})\s*万\s*字", text)
+    if match:
+        value = _parse_chinese_number(match.group(1))
+        if value:
+            return min(value * 10000, 100000)
+    match = re.search(r"([一二两三四五六七八九十]{1,3})\s*千\s*字", text)
+    if match:
+        value = _parse_chinese_number(match.group(1))
+        if value:
+            return min(value * 1000, 100000)
+    match = re.search(r"(\d+(?:\.\d+)?)\s*千\s*字", text)
+    if match:
+        return min(int(float(match.group(1)) * 1000), 100000)
+    match = re.search(r"(\d{3,6})\s*字", text)
+    if match:
+        return min(int(match.group(1)), 100000)
+    return None
+
+
+def _build_word_count_directive(word_count: int) -> str:
+    return (
+        f"\n\n**篇幅要求（必须遵守）：**\n"
+        f"- 用户明确要求全文约 {word_count} 字；最终 JSON 中所有 sections 的 content 合计字数必须接近或达到该规模\n"
+        f"- 请规划足够多的章节与小节，每个 content 写成内容充实的完整段落（建议单节 600-1200 字），禁止用提纲式短语凑结构\n"
+        f"- 字数达标优先级高于条目数量，但不得通过重复内容凑字数"
+    )
+
+
+def _extract_requested_section_count(text: str) -> Optional[int]:
+    """从用户提示中解析明确要求的章节数（如"10个章节""共十章""分成8章"），返回章节数或 None。"""
+    if not text:
+        return None
+    patterns = [
+        r"(?<!第)(\d{1,2})\s*个?\s*章节",
+        r"(?<!第)([一二两三四五六七八九十]{1,3})\s*个?\s*章节",
+        r"(?:共|总共|分成|分为|约|大概)\s*(\d{1,2})\s*章",
+        r"(?:共|总共|分成|分为|约|大概)\s*([一二两三四五六七八九十]{1,3})\s*章",
+    ]
+    for pattern in patterns:
+        match = re.search(pattern, text)
+        if not match:
             continue
-        role = str(message.get("role", "") or "").strip().lower()
-        if role == "system":
-            content = message.get("content", "")
-            if isinstance(content, str):
-                text = content.strip()
-            elif isinstance(content, list):
-                text_parts: list[str] = []
-                for part in content:
-                    if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str):
-                        text_parts.append(part["text"])
-                text = "\n".join(text_parts).strip()
-            elif isinstance(content, dict) and isinstance(content.get("text"), str):
-                text = str(content.get("text") or "").strip()
-            else:
-                text = str(content or "").strip()
-            if text:
-                system_contents.append(text)
+        token = match.group(1)
+        value = int(token) if token.isdigit() else _parse_chinese_number(token)
+        if value and 1 <= value <= 50:
+            return value
+    return None
+
+
+def _build_section_count_directive(section_count: int) -> str:
+    return (
+        f"\n\n**章节数量要求（必须遵守）：**\n"
+        f"- 用户明确限定了章节数量：sections 数组的章节总数不得超过 {section_count} 章（含结论章），可少于但应尽量接近 {section_count} 章\n"
+        f"- 如需扩充篇幅，请加深每个章节的正文深度，而不是新增章节"
+    )
+
+
+def _document_text_char_count(data: dict) -> int:
+    """统计文档 JSON 的正文总字数（summary/sections/conclusion 等文本字段）。"""
+    if not isinstance(data, dict):
+        return 0
+    total = 0
+    for key in ("summary", "conclusion", "analysis", "overview", "introduction"):
+        value = data.get(key)
+        if isinstance(value, str):
+            total += len(value)
+        elif isinstance(value, list):
+            total += sum(len(str(item)) for item in value)
+    sections = data.get("sections")
+    if isinstance(sections, list):
+        for section in sections:
+            if isinstance(section, dict):
+                for key in ("content", "summary", "description", "analysis"):
+                    value = section.get(key)
+                    if isinstance(value, str):
+                        total += len(value)
+            elif isinstance(section, str):
+                total += len(section)
+    return total
+
+
+async def _auto_expand_document_sections(
+    client: httpx.AsyncClient,
+    *,
+    vllm_url: str,
+    model_id: str,
+    document_text: str,
+    target_word_count: int,
+    reasoning_depth: Optional[str],
+    temperature: Optional[float],
+    top_p: Optional[float],
+    max_rounds: int = 12,
+    section_limit: Optional[int] = None,
+) -> str:
+    """强制续写：生成内容未达到用户要求字数时，多轮扩写直到达到目标字数。
+
+    优先追加新章节；连续无进展时转为深化扩写已有章节；
+    指定 section_limit（用户限定了章节数）时，达到上限后只深化已有章节、不再新增；
+    单轮失败/无效输出会重试，连续 3 轮无实质进展才放弃。
+    返回可直接交付给前端的完整 JSON 文本；无法解析时返回原文。
+    """
+    data = _extract_first_json_object(document_text)
+    if not isinstance(data, dict):
+        return document_text
+    sections = data.get("sections")
+    if not isinstance(sections, list):
+        return document_text
+
+    current_chars = _document_text_char_count(data)
+    if current_chars >= target_word_count:
+        return document_text
+
+    doc_title = str(data.get("title") or "文档")
+    no_progress_rounds = 0
+    stall_count = 0
+
+    for round_index in range(max_rounds):
+        existing_headings = [
+            str(section.get("heading") or "").strip()
+            for section in sections
+            if isinstance(section, dict) and str(section.get("heading") or "").strip()
+        ]
+        heading_set = set(existing_headings)
+        remaining = target_word_count - current_chars
+
+        # 连续停滞时切换策略：从"追加新章节"转为"深化已有章节"；
+        # 用户限定章节数且已达上限时，直接进入深化模式
+        sections_at_limit = section_limit is not None and len(sections) >= section_limit
+        deepen_mode = stall_count >= 1 or sections_at_limit
+        if deepen_mode:
+            deepen_targets = existing_headings[-4:] if existing_headings else []
+            limit_note = (
+                f"用户限定全文共 {section_limit} 个章节，已达上限，绝对不要新增章节；只能加深已有章节正文。\n"
+                if sections_at_limit
+                else ""
+            )
+            continuation_prompt = (
+                f"你正在撰写一份标题为《{doc_title}》的长文档，用户要求全文约 {target_word_count} 字，"
+                f"当前正文约 {current_chars} 字，还差约 {remaining} 字。\n\n"
+                f"{limit_note}"
+                f"请对以下已有章节进行深度扩写：{'、'.join(deepen_targets)}\n\n"
+                "要求：\n"
+                "1. 保留原章节标题不变，content 输出扩写后的完整正文（不是增量），每节扩写到原来的 2 倍以上\n"
+                "2. 扩写方向：补充细节、数据解读、案例、背景分析，与原文风格一致，不得重复原文句子\n"
+                "3. 只输出纯 JSON，不要 Markdown 代码块标记，不要解释文字\n"
+                '4. 输出格式固定为 {"sections": [{"heading": "原章节标题", "content": "扩写后的完整正文"}, ...]}\n'
+            )
         else:
-            non_system_messages.append(message)
-    if not system_contents:
-        return non_system_messages
-    merged_system_message = {
-        "role": "system",
-        "content": "\n\n".join(part for part in system_contents if part).strip(),
-    }
-    return [merged_system_message, *non_system_messages]
+            section_budget_note = ""
+            if section_limit is not None:
+                remaining_slots = max(0, section_limit - len(sections))
+                section_budget_note = (
+                    f"6. 用户限定全文共 {section_limit} 个章节，当前已有 {len(sections)} 个，"
+                    f"本批最多再新增 {remaining_slots} 个，不得超出\n"
+                )
+            continuation_prompt = (
+                f"你正在撰写一份标题为《{doc_title}》的长文档，用户要求全文约 {target_word_count} 字，"
+                f"当前正文约 {current_chars} 字，还差约 {remaining} 字，必须续写到达标。\n\n"
+                f"已完成章节：{'、'.join(existing_headings) or '（无）'}\n\n"
+                "请继续撰写后续章节，要求：\n"
+                f"1. 本批新增 2-4 个章节，合计正文不少于 {remaining} 字，每个章节 content 为 800-1200 字的充实段落\n"
+                "2. 不得重复或改写已完成章节，内容与上文连贯递进\n"
+                "3. 新增章节中每一组具有统计意义的数据（趋势、占比、对比、明细）都必须在 visuals 中生成一个配套图表，"
+                "图表类型由数据关系决定（占比→pie，占比强调总计→doughnut，对比→bar，排名→horizontal_bar，"
+                "多系列构成叠加→stacked_bar，趋势→line，趋势强调量级→area，多维评估→radar，阶段转化→funnel，明细→table）\n"
+                "4. 只输出纯 JSON，不要 Markdown 代码块标记，不要解释文字\n"
+                '5. 输出格式固定为 {"sections": [{"heading": "章节标题", "content": "正文字符串"}, ...], '
+                '"visuals": [{"type": "图表类型", "title": "图表标题", "labels": [...], "values": [...], '
+                '"columns": [...], "rows": [[...]]}, ...]}；没有数据图表时 visuals 可为空数组\n'
+                f"{section_budget_note}"
+            )
+        try:
+            continuation_text = await _request_chat_completion_once(
+                client,
+                vllm_url=vllm_url,
+                model_id=model_id,
+                messages=[
+                    {"role": "system", "content": with_no_think_instruction("你是长文档续写助手，只输出合法 JSON。")},
+                    {"role": "user", "content": continuation_prompt},
+                ],
+                max_tokens=max(4096, min(int(remaining * 2) + 1000, 16000)),
+                reasoning_depth=reasoning_depth,
+                temperature=temperature,
+                top_p=top_p,
+            )
+        except Exception as exc:
+            print(f"[WARN] [Document] 第 {round_index + 1} 轮扩写请求失败: {exc}")
+            no_progress_rounds += 1
+            if no_progress_rounds >= 3:
+                break
+            continue
+
+        continuation_data = _extract_first_json_object(continuation_text)
+        new_sections = continuation_data.get("sections") if isinstance(continuation_data, dict) else None
+        valid_sections = [
+            section
+            for section in (new_sections if isinstance(new_sections, list) else [])
+            if isinstance(section, dict)
+            and str(section.get("heading") or "").strip()
+            and str(section.get("content") or "").strip()
+        ]
+
+        chars_before = current_chars
+        if deepen_mode:
+            replaced = 0
+            for new_section in valid_sections:
+                new_heading = str(new_section.get("heading")).strip()
+                new_content = str(new_section.get("content"))
+                for section in sections:
+                    if not isinstance(section, dict):
+                        continue
+                    if str(section.get("heading") or "").strip() != new_heading:
+                        continue
+                    old_content = str(section.get("content") or "")
+                    if len(new_content) > len(old_content):
+                        section["content"] = new_content
+                        replaced += 1
+                    break
+            if replaced:
+                print(f"[INFO] [Document] 第 {round_index + 1} 轮深化扩写替换 {replaced} 个章节正文")
+        else:
+            valid_sections = [
+                section
+                for section in valid_sections
+                if str(section.get("heading") or "").strip() not in heading_set
+            ]
+            if section_limit is not None:
+                # 用户限定了章节数：新增不得超出剩余名额
+                valid_sections = valid_sections[: max(0, section_limit - len(sections))]
+            if valid_sections:
+                sections.extend(valid_sections)
+                print(f"[INFO] [Document] 第 {round_index + 1} 轮扩写新增 {len(valid_sections)} 个章节")
+            # 合并续写批次的配套图表（按标题去重），让图表数量随章节一起增长
+            new_visuals = None
+            if isinstance(continuation_data, dict):
+                new_visuals = continuation_data.get("visuals") or continuation_data.get("charts")
+            if isinstance(new_visuals, list) and new_visuals:
+                if not isinstance(data.get("visuals"), list):
+                    data["visuals"] = []
+                existing_visual_titles = {
+                    str(item.get("title") or "").strip()
+                    for item in data["visuals"]
+                    if isinstance(item, dict)
+                }
+                added_visuals = 0
+                for visual in new_visuals:
+                    if not isinstance(visual, dict):
+                        continue
+                    visual_title = str(visual.get("title") or "").strip()
+                    if visual_title and visual_title in existing_visual_titles:
+                        continue
+                    data["visuals"].append(visual)
+                    if visual_title:
+                        existing_visual_titles.add(visual_title)
+                    added_visuals += 1
+                if added_visuals:
+                    print(f"[INFO] [Document] 第 {round_index + 1} 轮扩写新增 {added_visuals} 个图表")
+
+        current_chars = _document_text_char_count(data)
+        gained = current_chars - chars_before
+        if gained < max(200, int(target_word_count * 0.02)):
+            no_progress_rounds += 1
+            stall_count += 1
+        else:
+            no_progress_rounds = 0
+            stall_count = 0
+        print(f"[INFO] [Document] 扩写后正文约 {current_chars} 字 / 目标 {target_word_count} 字")
+
+        if current_chars >= target_word_count:
+            break
+        if no_progress_rounds >= 3:
+            print(f"[WARN] [Document] 连续 {no_progress_rounds} 轮无实质进展，停止扩写（当前 {current_chars} 字）")
+            break
+
+    return json.dumps(data, ensure_ascii=False, indent=2)
 
 
 def _format_chat_time_context(current_time: datetime, relative_time_hint: str = "") -> str:
@@ -1243,43 +701,248 @@ def _message_mentions_time(message: str) -> bool:
     return bool(re.search(r"(周[一二三四五六日天])|(星期[一二三四五六日天])|(\d{1,2}点)", text))
 
 
+def _dump_word_generation_debug(preview_text: str, final_text: str, template_type: str) -> None:
+    """调试落盘：保存每次文档生成的原始输出与最终交付文本，便于定位解析失败。"""
+    try:
+        dump_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "debug_dumps")
+        os.makedirs(dump_dir, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        dump_path = os.path.join(dump_dir, f"word_{timestamp}.txt")
+        verdict = _extract_first_json_object(final_text) if final_text else None
+        with open(dump_path, "w", encoding="utf-8") as dump_file:
+            dump_file.write(f"template_type={template_type}\n")
+            dump_file.write(f"preview_length={len(preview_text)} final_length={len(final_text)}\n")
+            if isinstance(verdict, dict):
+                dump_file.write(
+                    f"final_parse=OK sections={len(verdict.get('sections') or [])} "
+                    f"visuals={len(verdict.get('visuals') or [])}\n"
+                )
+            else:
+                dump_file.write("final_parse=FAIL\n")
+            dump_file.write("===== FINAL_OUTPUT =====\n")
+            dump_file.write(final_text or "")
+            dump_file.write("\n===== PREVIEW_BUFFER =====\n")
+            dump_file.write(preview_text or "")
+        print(f"[INFO] [Document] 调试落盘: {dump_path}")
+    except Exception as exc:
+        print(f"[WARN] [Document] 调试落盘失败: {exc}")
+
+
+def _bracket_stack_at(text: str, end: int) -> list[str]:
+    """字符串感知地扫描 text[:end]，返回括号栈（对不匹配闭合容错）。"""
+    stack: list[str] = []
+    in_string = False
+    escape_next = False
+    for index in range(end):
+        ch = text[index]
+        if escape_next:
+            escape_next = False
+            continue
+        if ch == "\\":
+            escape_next = True
+            continue
+        if ch == '"':
+            in_string = not in_string
+            continue
+        if in_string:
+            continue
+        if ch in "{[":
+            stack.append(ch)
+        elif ch in "}]":
+            if stack:
+                stack.pop()
+    return stack
+
+
+def _repair_missing_closers(candidate: str, max_repairs: int = 50) -> object:
+    """修复缺失的闭合括号：解析报错处若遇到 } 但内层是 [（或反之），补全缺失的闭合符。
+
+    模型长输出嵌套结构（如图表 rows 数组）常漏写闭合括号，例如：
+    "rows": [[1, 2], [3, 4] }  ← 缺 ]
+    """
+    text = candidate
+    for _ in range(max_repairs):
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError as exc:
+            pos = exc.pos
+            if pos is None or pos >= len(text):
+                return None
+            ch = text[pos]
+            if ch not in "}]":
+                return None
+            stack = _bracket_stack_at(text, pos)
+            if not stack:
+                return None
+            innermost = stack[-1]
+            if ch == "}" and innermost == "[":
+                text = text[:pos] + "]" + text[pos:]
+            elif ch == "]" and innermost == "{":
+                text = text[:pos] + "}" + text[pos:]
+            else:
+                return None
+    return None
+
+
+def _json_loads_lenient(candidate: str) -> object:
+    """宽松 JSON 解析：依次尝试严格解析、转义字符串内原始控制字符、去除尾逗号。
+
+    模型长输出常见三类问题：字符串内真实换行/制表符、对象/数组末尾多余逗号、
+    以及被 token 上限截断（截断由 _close_truncated_json 处理）。
+    """
+    try:
+        return json.loads(candidate)
+    except Exception:
+        pass
+
+    repaired: list[str] = []
+    in_string = False
+    escape_next = False
+    for ch in candidate:
+        if escape_next:
+            repaired.append(ch)
+            escape_next = False
+            continue
+        if ch == "\\":
+            repaired.append(ch)
+            escape_next = True
+            continue
+        if ch == '"':
+            in_string = not in_string
+            repaired.append(ch)
+            continue
+        if in_string:
+            if ch == "\n":
+                repaired.append("\\n")
+                continue
+            if ch == "\r":
+                repaired.append("\\r")
+                continue
+            if ch == "\t":
+                repaired.append("\\t")
+                continue
+            if ord(ch) < 0x20:
+                repaired.append(" ")
+                continue
+        elif ord(ch) < 0x20 and ch not in "\n\r\t ":
+            # 字符串外的非法控制字符直接丢弃（合法空白 \n\r\t 保留）
+            continue
+        repaired.append(ch)
+
+    control_fixed = "".join(repaired)
+    try:
+        return json.loads(control_fixed)
+    except Exception:
+        pass
+
+    # 第二轮修复：去除字符串外的尾逗号（"a": 1,} / [1, 2,]）
+    trailing_fixed: list[str] = []
+    in_string = False
+    escape_next = False
+    index = 0
+    length = len(control_fixed)
+    while index < length:
+        ch = control_fixed[index]
+        if escape_next:
+            trailing_fixed.append(ch)
+            escape_next = False
+            index += 1
+            continue
+        if ch == "\\":
+            trailing_fixed.append(ch)
+            escape_next = True
+            index += 1
+            continue
+        if ch == '"':
+            in_string = not in_string
+            trailing_fixed.append(ch)
+            index += 1
+            continue
+        if not in_string and ch == ",":
+            # 向后看：若下一个非空白字符是 } 或 ]，丢弃该逗号
+            lookahead = index + 1
+            while lookahead < length and control_fixed[lookahead] in " \t\r\n":
+                lookahead += 1
+            if lookahead < length and control_fixed[lookahead] in "}]":
+                index += 1
+                continue
+        trailing_fixed.append(ch)
+        index += 1
+
+    try:
+        return json.loads("".join(trailing_fixed))
+    except Exception:
+        pass
+
+    # 第三轮修复：补全缺失的闭合括号（嵌套 rows 数组漏 ] 等）
+    return _repair_missing_closers("".join(trailing_fixed))
+
+
+def _close_truncated_json(candidate: str) -> str | None:
+    """缝合被截断的 JSON：截到最后一个完整闭合的元素，补全未闭合的括号。
+
+    模型输出被 token 上限截断时，JSON 往往断在字符串或数组中间；
+    本函数保留已完整的部分（如已完成的章节/图表），丢弃残缺尾部。
+    """
+    stack: list[str] = []
+    in_string = False
+    escape_next = False
+    last_safe = -1  # 最后一个完整元素闭合的位置
+    stack_at_safe: list[str] = []  # 该位置对应的括号栈快照
+    for index, ch in enumerate(candidate):
+        if escape_next:
+            escape_next = False
+            continue
+        if ch == "\\":
+            escape_next = True
+            continue
+        if ch == '"':
+            in_string = not in_string
+            continue
+        if in_string:
+            continue
+        if ch in "{[":
+            stack.append(ch)
+        elif ch in "}]":
+            if not stack:
+                return None
+            stack.pop()
+            if len(stack) >= 1:
+                # 仍处于顶层对象内部，此处截断后可补全为合法 JSON
+                last_safe = index + 1
+                stack_at_safe = list(stack)
+    if not stack_at_safe or stack_at_safe[0] != "{" or last_safe == -1:
+        return None
+    closers = "".join("}" if opener == "{" else "]" for opener in reversed(stack_at_safe))
+    return candidate[:last_safe] + closers
+
+
 def _extract_first_json_object(text: str) -> dict | None:
     if not text:
         return None
 
-    fenced_match = re.search(r"```(?:json)?\s*({[\s\S]*?})\s*```", text, flags=re.IGNORECASE)
+    fenced_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text, flags=re.IGNORECASE)
     if fenced_match:
         candidate = fenced_match.group(1).strip()
-        try:
-            return json.loads(candidate)
-        except Exception:
-            pass
+        if candidate.startswith("{"):
+            parsed = _json_loads_lenient(candidate)
+            if isinstance(parsed, dict):
+                return parsed
 
     start = text.find("{")
     end = text.rfind("}")
     if start != -1 and end != -1 and end > start:
         candidate = text[start : end + 1].strip()
-        try:
-            return json.loads(candidate)
-        except Exception:
-            return None
+        parsed = _json_loads_lenient(candidate)
+        if isinstance(parsed, dict):
+            return parsed
+        # 兜底：输出被截断时缝合到最近的完整元素
+        closed = _close_truncated_json(candidate)
+        if closed:
+            parsed = _json_loads_lenient(closed)
+            if isinstance(parsed, dict):
+                return parsed
     return None
-
-
-def _extract_text_from_message_content(content: object) -> str:
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        texts: list[str] = []
-        for part in content:
-            if isinstance(part, dict):
-                if part.get("type") == "text" and isinstance(part.get("text"), str):
-                    texts.append(part["text"])
-        return "\n".join(texts).strip()
-    if isinstance(content, dict):
-        if isinstance(content.get("text"), str):
-            return content["text"]
-    return ""
 
 
 def _replace_text_in_message_content(content: object, new_text: str) -> object:
@@ -1633,6 +1296,39 @@ SYSTEM_PROMPT = ASSISTANT_IDENTITY_PROMPT + """请根据用户的提示词和素
 4. 根据用户的具体需求灵活组织JSON结构
 5. 如果用户指定了特定格式，请严格遵循
 6. 如果用户没有指定格式，请使用合理的默认结构
+7. 如果用户明确要求真实数据、最新数据、公开统计、市场环境分析、行业分析、图表、饼图、柱状图、条形图、表格等内容，必须优先使用已自动注入的联网检索资料中的公开数据，禁止编造来源和数值
+8. 遇到上一条场景时，优先补充以下字段，便于系统导出正式报告：
+   - data_sources: 数据来源列表 [{name, publisher, date, url, note}]
+   - visuals 或 charts: 图表列表
+   - tables: 表格列表
+9. 图表/表格的字段结构如下（仅为字段格式说明，不是需要全部输出的类型清单）：
+   - {type: "pie", title, source, unit, labels: [..], values: [..], insight}
+   - {type: "doughnut", title, source, unit, labels: [..], values: [..], insight}
+   - {type: "bar", title, source, unit, labels: [..], values: [..], insight}
+   - {type: "horizontal_bar", title, source, unit, labels: [..], values: [..], insight}
+   - {type: "stacked_bar", title, source, unit, labels: [..], series: [{name, values: [..]}, ..], insight}
+   - {type: "line", title, source, unit, labels: [..], values: [..], insight}
+   - {type: "area", title, source, unit, labels: [..], values: [..], insight}
+   - {type: "radar", title, source, unit, labels: [维度1, 维度2, ..], series: [{name, values: [..]}, ..], insight}
+   - {type: "funnel", title, source, unit, labels: [阶段1, 阶段2, ..], values: [..], insight}
+   - {type: "table", title, source, columns: [..], rows: [[..], ..], insight}
+10. 图表类型必须由数据本身的关系决定，先分析数据关系再选型：
+   - 占比/构成（各部分之和为整体）→ pie
+   - 占比且需要强调总计数值 → doughnut
+   - 类别对比（不同对象之间的数值比较）→ bar
+   - 排名/长标签类别 → horizontal_bar
+   - 多个系列在各类别上的构成叠加（既看总量又看构成）→ stacked_bar
+   - 随时间变化/趋势（时间为横轴的连续数据）→ line
+   - 趋势且需要强调累计量级/规模感 → area
+   - 多维度能力评估/指标打分（3 个及以上维度）→ radar
+   - 流程各阶段逐级递减/转化（如线索→意向→成交）→ funnel
+   - 多维明细/精确数值清单 → table
+   禁止机械地同时输出"饼图+柱状图+表格"这类固定组合；图表的数量与类型完全由数据决定，可以只有 1 个图表，没有合适数据时也可以不生成图表
+   - 覆盖要求：正文中每一组具有统计意义的数据（一段趋势、一组占比、一组对比、一份明细清单）都应生成一个对应的配套图表；文档章节越多、数据越丰富，图表数量就必须越多，禁止整篇文档只放 2-3 个图表敷衍
+11. 如果资料不足以支撑某个图表，宁可减少图表数量，也不要伪造数据；此时要在 data_sources 或 note 中说明限制
+12. sections 中如果需要引用图表，可以在对应章节自然描述结论；图表数据本体放在 visuals/charts/tables 中， visuals/charts/tables 的数量应与正文中数据段的数量一致
+13. 图表位置契约：每个图表会插入到与其标题语义最相关的章节之后。如需把图表放到指定位置，给图表加 "section" 字段（值为目标章节的 heading 原文），系统会精确落位；未指定时按标题相关性自动匹配
+14. 用户显式要求优先级最高：用户在提示词中提出的明确要求（章节数量、图表有无/数量/位置/类型、不要摘要/结论、特定结构等）一律优先于以上所有默认规则，冲突时以用户要求为准；例如用户说"不要图表"时不得生成 visuals，用户限定章节数时不得超出
 
 **常见JSON字段参考（按需使用）：**
 - title: 文档标题
@@ -1640,6 +1336,9 @@ SYSTEM_PROMPT = ASSISTANT_IDENTITY_PROMPT + """请根据用户的提示词和素
 - summary: 摘要/概述
 - items: 项目列表
 - conclusion: 结论
+- data_sources: 数据来源列表
+- visuals/charts: 图表列表
+- tables: 表格列表
 - 其他字段根据用户需求自定义
 
 **示例场景：**
@@ -2098,23 +1797,62 @@ async def stream_document(
                 yield error_msg
         return
 
-    # 根据模板类型选择系统提示词
-    # Excel 使用专用表格提示词，其余普通文档走通用提示词
-    if template_type == 'excel':
-        system_prompt = EXCEL_SYSTEM_PROMPT
-    else:
-        system_prompt = SYSTEM_PROMPT
-    
+    # 根据模板类型选择生成路径：
+    # - 普通文档（word/markdown 等）走深度调研流水线：规划 → 分章联网检索 → 事实提取 →
+    #   分章写作 → 图表事实校验 → 组装导出，替代原"一次性大 JSON + 盲目续写"路径；
+    # - Excel 保持结构化表格单次生成。
+    if template_type != 'excel':
+        from deep_research import stream_deep_research_document
+
+        resolved_vllm_url = vllm_url or DEFAULT_VLLM_URL
+        resolved_model = _resolve_model_id(model)
+        try:
+            async for chunk in stream_deep_research_document(
+                prompt,
+                vllm_url=resolved_vllm_url,
+                model_id=resolved_model,
+                search_engine=search_engine,
+                reasoning_depth=reasoning_depth,
+                temperature=temperature,
+                top_p=top_p,
+                target_word_count=_extract_requested_word_count(prompt),
+                section_count=_extract_requested_section_count(prompt),
+            ):
+                yield chunk
+        except Exception as exc:
+            # 流水线意外异常时输出明确的错误文本，而不是让流静默中断
+            # （前端依赖 [[STREAM]] final 标记判断生成完成；中断时不得把过程文本当文档导出）
+            import traceback
+            print(f"[ERROR] [Document] 深度调研流水线异常: {exc}")
+            print(traceback.format_exc())
+            yield f"\n[ERROR] 文档生成中断：{type(exc).__name__}: {exc}\n请重新生成。"
+        return
+
+    system_prompt = EXCEL_SYSTEM_PROMPT
+
     # 使用传入的 URL 或默认值
     vllm_url = vllm_url or DEFAULT_VLLM_URL
     model_id = _resolve_model_id(model)
     actual_temperature = 0.7 if temperature is None else temperature
-    
+
     research_prompt, research_meta = await maybe_augment_prompt_with_web_research(
         prompt,
         scenario="document",
         search_engine=search_engine,
     )
+
+    # 用户明确要求字数时，自动放大 token 预算并追加篇幅指令，避免被默认 4096 截断
+    requested_word_count: Optional[int] = None
+    requested_section_count: Optional[int] = None
+    if template_type != 'excel':
+        requested_word_count = _extract_requested_word_count(prompt)
+        if requested_word_count:
+            max_tokens = max(max_tokens, int(requested_word_count * 2))
+            system_prompt += _build_word_count_directive(requested_word_count)
+        requested_section_count = _extract_requested_section_count(prompt)
+        if requested_section_count:
+            system_prompt += _build_section_count_directive(requested_section_count)
+
     safe_max_tokens = normalize_max_tokens(
         max_tokens,
         estimated_input_tokens=_estimate_text_token_count(system_prompt) + _estimate_text_token_count(research_prompt),
@@ -2188,7 +1926,43 @@ async def stream_document(
                     except (json.JSONDecodeError, KeyError) as e:
                         print(f"[WARN] [Document] JSON解析警告: {e}")
                         continue
+                # 用户明确要求字数且首轮输出不足时，强制多轮续写直到达到目标字数
+                # 注意：必须先 sanitize 再解析——raw buffer 可能带思考前缀，直接解析会误判为失败并跳过续写
                 final_output = sanitize_chat_final_output(preview_buffer)
+                if requested_word_count and final_output.strip():
+                    parsed_preview = _extract_first_json_object(final_output)
+                    if (
+                        isinstance(parsed_preview, dict)
+                        and isinstance(parsed_preview.get("sections"), list)
+                        and _document_text_char_count(parsed_preview) < requested_word_count
+                    ):
+                        yield "\n\n> 内容未达到要求字数，正在自动扩写剩余章节...\n"
+                        try:
+                            expanded_output = await _auto_expand_document_sections(
+                                client,
+                                vllm_url=vllm_url,
+                                model_id=model_id,
+                                document_text=final_output,
+                                target_word_count=requested_word_count,
+                                reasoning_depth=reasoning_depth,
+                                temperature=actual_temperature,
+                                top_p=top_p,
+                                section_limit=requested_section_count,
+                            )
+                            if expanded_output:
+                                final_output = expanded_output
+                        except Exception as exc:
+                            # 扩写只是增强：任何异常都必须回退为首轮内容，保证最终交付不被中断
+                            print(f"[WARN] [Document] 强制续写异常，回退为首轮内容: {exc}")
+                # 交付前兜底：若输出是文档 JSON，统一规范化为合法 JSON 再下发，
+                # 避免模型长输出中的控制字符/截断导致前端解析失败、整篇退化为纯文本
+                if final_output.lstrip().startswith("{"):
+                    normalized_doc = _extract_first_json_object(final_output)
+                    if isinstance(normalized_doc, dict) and (
+                        normalized_doc.get("sections") or normalized_doc.get("visuals")
+                    ):
+                        final_output = json.dumps(normalized_doc, ensure_ascii=False, indent=2)
+                _dump_word_generation_debug(preview_buffer, final_output, template_type)
                 if final_output:
                     yield build_stream_event("final", replace=True)
                     async for final_chunk in stream_text_incrementally(final_output):

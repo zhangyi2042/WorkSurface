@@ -10,10 +10,10 @@ from typing import Any
 EXPORT_FONT_NAME = "Microsoft YaHei"
 EXPORT_FONT_NAME_EAST_ASIA = "微软雅黑"
 CHART_REF_PATTERN = re.compile(
-    r"【/图表位置：(.+?)(?:/)?】|/图表位置：(.+?)/?|\[图表[:：]\s*(.+?)\]",
+    r"【/\s*(?:\d+\s*[、,，.．:：)\]）】]\s*)?图表位置：(.+?)(?:/)?】|/\s*(?:\d+\s*[、,，.．:：)\]）】]\s*)?图表位置：(.+?)/?|\[图表[:：]\s*(.+?)\]",
     re.IGNORECASE,
 )
-QUESTION_NUMBER_PATTERN = re.compile(r"^(\d+)\s*[.)、．]\s*")
+QUESTION_NUMBER_PATTERN = re.compile(r"^(\d+)\s*(?:[)、．]|[.](?!\d))\s*")
 CHART_FILE_NUMBER_PATTERN = re.compile(r"(?:chart|图表)[_ -]?0*(\d+)", re.IGNORECASE)
 MIN_CHART_MATCH_SCORE = 30
 
@@ -672,6 +672,7 @@ def _append_markdown_content(
         return
 
     last_question_number: int | None = None
+    last_inserted_chart_key: str | None = None
     for line_index, raw_line in enumerate(markdown_text.splitlines(), start=1):
         line = raw_line.rstrip()
         stripped = line.strip()
@@ -689,7 +690,8 @@ def _append_markdown_content(
                 chart = _match_chart(reference, charts, last_question_number=last_question_number)
                 if chart:
                     chart_path = Path(str(chart.get("filepath") or ""))
-                    if chart_path.exists():
+                    chart_key = str(chart_path).strip().lower()
+                    if chart_path.exists() and chart_key != last_inserted_chart_key:
                         try:
                             pic_para = doc.add_paragraph()
                             _configure_paragraph(pic_para, centered=True, no_first_line_indent=True)
@@ -697,9 +699,12 @@ def _append_markdown_content(
                             run.add_picture(str(chart_path), width=Inches(5.5))
                             spacer = doc.add_paragraph("")
                             _configure_paragraph(spacer, no_first_line_indent=True)
+                            last_inserted_chart_key = chart_key
                         except Exception:
                             pass
             continue
+
+        last_inserted_chart_key = None
 
         if stripped.startswith("### "):
             heading = doc.add_heading(stripped[4:].strip(), level=3)
@@ -850,7 +855,12 @@ def _build_chart_candidates(chart: dict[str, Any]) -> list[str]:
 
 
 def _extract_chart_number(chart: dict[str, Any]) -> int | None:
+    page_num = chart.get("page_num")
+    if isinstance(page_num, int) and page_num > 0:
+        return page_num
+
     raw_values = [
+        str(chart.get("filename") or ""),
         str(chart.get("title") or ""),
         str(chart.get("raw_title") or ""),
     ]

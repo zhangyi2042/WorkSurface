@@ -4,15 +4,10 @@ from typing import AsyncGenerator, Optional
 
 import httpx
 
+from reasoning_utils import apply_reasoning_depth_settings, normalize_max_tokens
+from shared_vllm import DEFAULT_VLLM_URL, resolve_model_id as _resolve_model_id
+from stream_output import extract_content_from_chunk, flush_think_buffer
 from web_research import maybe_augment_prompt_with_web_research, build_research_status_event
-from document import (
-    DEFAULT_VLLM_URL,
-    _resolve_model_id,
-    apply_reasoning_depth_settings,
-    extract_content_from_chunk,
-    flush_think_buffer,
-    normalize_max_tokens,
-)
 
 SYSTEM_PROMPTS = {
     "project": """你是一个专业的项目管理助手。请将以下内容整理为正式的项目进展报告。

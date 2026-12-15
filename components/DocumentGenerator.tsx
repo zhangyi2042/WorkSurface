@@ -934,7 +934,85 @@ ${debugDetails}
           try {
             return JSON.parse(value);
           } catch {
-            return null;
+            // 宽松修复：转义字符串字面量内的原始控制字符 + 去除尾逗号（模型长输出常见）
+            let repaired = '';
+            let inString = false;
+            let escapeNext = false;
+            for (let i = 0; i < value.length; i += 1) {
+              const ch = value[i];
+              if (escapeNext) {
+                repaired += ch;
+                escapeNext = false;
+                continue;
+              }
+              if (ch === '\\') {
+                repaired += ch;
+                escapeNext = true;
+                continue;
+              }
+              if (ch === '"') {
+                inString = !inString;
+                repaired += ch;
+                continue;
+              }
+              if (inString) {
+                if (ch === '\n') { repaired += '\\n'; continue; }
+                if (ch === '\r') { repaired += '\\r'; continue; }
+                if (ch === '\t') { repaired += '\\t'; continue; }
+                if (ch < ' ') { repaired += ' '; continue; }
+              } else if (ch < ' ' && ch !== '\n' && ch !== '\r' && ch !== '\t') {
+                continue;
+              } else if (ch === ',') {
+                // 尾逗号：下一个非空白字符是 } 或 ] 时丢弃该逗号
+                let lookahead = i + 1;
+                while (lookahead < value.length && ' \t\r\n'.includes(value[lookahead])) {
+                  lookahead += 1;
+                }
+                if (lookahead < value.length && (value[lookahead] === '}' || value[lookahead] === ']')) {
+                  continue;
+                }
+              }
+              repaired += ch;
+            }
+            try {
+              return JSON.parse(repaired);
+            } catch {
+              // 第三轮修复：补全缺失的闭合括号（嵌套 rows 数组漏 ] 等）
+              let text = repaired;
+              for (let attempt = 0; attempt < 50; attempt += 1) {
+                try {
+                  return JSON.parse(text);
+                } catch (error) {
+                  const match = /position (\d+)/.exec(String((error as Error).message || ''));
+                  if (!match) return null;
+                  const pos = Number(match[1]);
+                  const ch = text[pos];
+                  if (ch !== '}' && ch !== ']') return null;
+                  // 重建 pos 处的括号栈（字符串感知）
+                  const stack: string[] = [];
+                  let inStr = false;
+                  let esc = false;
+                  for (let j = 0; j < pos; j += 1) {
+                    const c = text[j];
+                    if (esc) { esc = false; continue; }
+                    if (c === '\\') { esc = true; continue; }
+                    if (c === '"') { inStr = !inStr; continue; }
+                    if (inStr) continue;
+                    if (c === '{' || c === '[') stack.push(c);
+                    else if ((c === '}' || c === ']') && stack.length) stack.pop();
+                  }
+                  const innermost = stack[stack.length - 1];
+                  if (ch === '}' && innermost === '[') {
+                    text = text.slice(0, pos) + ']' + text.slice(pos);
+                  } else if (ch === ']' && innermost === '{') {
+                    text = text.slice(0, pos) + '}' + text.slice(pos);
+                  } else {
+                    return null;
+                  }
+                }
+              }
+              return null;
+            }
           }
         };
 
@@ -2781,6 +2859,10 @@ ${debugDetails}
       excel: 'Excel电子表格'
     };
     const formatName = formatNames[docType];
+      const combinedInput = `${prompt}\n${input}`;
+      // 负向优先：用户明确不要图表时，即使出现"图表"字样也不注入图表指令
+      const explicitlyForbidsVisuals = /不要图表|不需要图表|无需图表|不用图表|别生成图表|纯文字|只要文字|无图表/i.test(combinedInput);
+      const requiresRealDataVisuals = !explicitlyForbidsVisuals && /真实数据|最新数据|公开数据|统计数据|联网数据|图表|饼图|柱状图|条形图|表格|市场环境分析|行业分析|竞品分析|市场规模|市场份额|增长率|同比|环比/i.test(combinedInput);
 
     try {
       // 组合用户输入；文件内容改由后端统一抽取，避免前端伪读取图片/Office 文件
@@ -2797,6 +2879,19 @@ ${debugDetails}
         combinedPrompt += '- 优先使用 title、columns、rows、summary、notes 等字段，不要输出额外说明文字\n';
       }
       combinedPrompt += '- 不要输出版式描述、样式说明、字段英文标签文本，尽量保持字段语义清晰、内容简洁\n';
+      if (explicitlyForbidsVisuals) {
+        combinedPrompt += '- 用户明确要求不要图表：禁止生成 visuals/charts/tables 字段，全部用正文文字表达\n';
+      } else if (requiresRealDataVisuals) {
+        combinedPrompt += '- 当前需求涉及真实数据或图表，请优先结合联网检索得到的最新公开资料组织内容\n';
+        combinedPrompt += '- 请补充 data_sources 字段，列出来源名称、发布日期、链接、备注\n';
+        combinedPrompt += '- 请补充 visuals 或 charts 字段，图表类型可选 pie、doughnut、bar、horizontal_bar、stacked_bar、line、area、radar、funnel、table\n';
+        combinedPrompt += '- 每个图表的类型必须根据数据关系选择：占比/构成→pie，占比且强调总计→doughnut，类别对比→bar，排名/长标签→horizontal_bar，多系列构成叠加→stacked_bar，随时间变化/趋势→line，趋势且强调累计量级→area，多维度能力评估(3维以上)→radar，流程阶段转化/递减→funnel，多维明细→table\n';
+        combinedPrompt += '- 图表的数量与类型由数据决定，不要固定输出多种图表；可以只有 1 个图表，数据不足时也可以不生成\n';
+        combinedPrompt += '- 正文中每一组具有统计意义的数据（趋势、占比、对比、明细）都应生成一个配套图表；章节越多、数据越丰富，图表数量必须越多，禁止整篇只放 2-3 个图表\n';
+        combinedPrompt += '- 图表对象优先使用 { type, title, source, unit, labels, values, columns, rows, insight } 这些字段\n';
+        combinedPrompt += '- 每个图表会插入到与其标题语义最相关的章节之后；如需放到指定章节，给图表加 "section" 字段（值为目标章节 heading 原文），系统会精确落位\n';
+        combinedPrompt += '- 如果公开资料不足以支撑某个图表，请减少图表数量并在 note/data_sources 中说明，不要编造数据\n';
+      }
       // PPT类型已在上面处理并return，这里不需要再判断
       combinedPrompt += '\n';
       
@@ -2900,6 +2995,16 @@ ${debugDetails}
 
           let contentText = '';
           for (const line of lines) {
+            // 阶段标记可能与前一行内容粘连（前一行未以换行结尾时），做行内检测兜底
+            const markerIndex = line.indexOf(STREAM_PHASE_MARKER);
+            if (markerIndex > 0) {
+              const beforeMarker = line.slice(0, markerIndex);
+              if (beforeMarker.trim()) {
+                contentText += beforeMarker + '\n';
+              }
+              handleControlMessage(line.slice(markerIndex));
+              continue;
+            }
             if (!handleControlMessage(line)) {
               contentText += line + '\n';
             }
@@ -2962,18 +3067,32 @@ ${debugDetails}
         }
       }
 
-      const exportOutput = (finalOutput || stripThinkingTags(previewOutput)).trim();
-      if (exportOutput) {
-        setParsedData(buildTextExportPayload(exportOutput));
+      if (isFinalPhase && finalOutput.trim()) {
+        // 只有收到后端 [[STREAM]] final 标记后的内容才是可导出的结构化文档
+        setParsedData(buildTextExportPayload(finalOutput.trim()));
+        onStatusUpdate?.({
+          statusText: "生成完成",
+          wordCount: Math.floor(totalChars / 4),
+          charCount: totalChars,
+          progress: 100,
+          isIndeterminate: false,
+        });
+      } else {
+        // 流在未进入最终交付阶段就结束：后端生成中断（网络波动/服务异常），
+        // 预览区内容只是规划与检索过程文本，绝不能当作文档导出
+        const interruptedText = stripThinkingTags(previewOutput).trim();
+        setOutput(
+          (interruptedText ? interruptedText + "\n\n" : "") +
+          "⚠️ 生成中断：后端未能输出最终文档（可能是网络波动或服务异常）。请重新生成，中断时的过程内容不会被导出。"
+        );
+        onStatusUpdate?.({
+          statusText: "生成中断，请重新生成",
+          wordCount: 0,
+          charCount: totalChars,
+          progress: 0,
+          isIndeterminate: false,
+        });
       }
-
-      onStatusUpdate?.({
-        statusText: "生成完成",
-        wordCount: Math.floor(totalChars / 4),
-        charCount: totalChars,
-        progress: 100,
-        isIndeterminate: false,
-      });
     } catch (error) {
       if (requestController.signal.aborted) {
         setOutput("已取消生成");
@@ -3278,6 +3397,16 @@ ${debugDetails}
 
           let contentText = '';
           for (const line of lines) {
+            // 阶段标记可能与前一行内容粘连（前一行未以换行结尾时），做行内检测兜底
+            const markerIndex = line.indexOf(STREAM_PHASE_MARKER);
+            if (markerIndex > 0) {
+              const beforeMarker = line.slice(0, markerIndex);
+              if (beforeMarker.trim()) {
+                contentText += beforeMarker + '\n';
+              }
+              handleControlMessage(line.slice(markerIndex));
+              continue;
+            }
             if (!handleControlMessage(line)) {
               contentText += line + '\n';
             }
@@ -3587,6 +3716,12 @@ ${debugDetails}
       // 检查 output 是否为空
       if (!output || output.trim() === '') {
         alert('导出失败：AI 尚未返回任何内容，请等待生成完成');
+        return;
+      }
+
+      // 生成中断的过程文本不可导出（没有结构化文档内容）
+      if (output.includes('生成中断：后端未能输出最终文档')) {
+        alert('导出失败：上次生成已中断，未产出完整文档。\n\n请重新生成，待生成完成后再导出。');
         return;
       }
 

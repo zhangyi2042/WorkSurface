@@ -29,6 +29,14 @@ TIME_SENSITIVE_KEYWORDS = [
     "weather", "forecast", "temperature", "climate",
 ]
 
+REAL_DATA_VISUAL_KEYWORDS = [
+    "真实数据", "最新数据", "联网数据", "公开数据", "统计数据", "权威数据",
+    "图表", "饼图", "柱状图", "条形图", "表格", "数据可视化",
+    "市场分析", "市场环境分析", "行业分析", "竞品分析", "市场规模", "市场份额",
+    "增长率", "同比", "环比", "渗透率", "用户画像", "人口结构", "经济环境",
+    "real data", "chart", "charts", "visualization", "market analysis", "market size",
+]
+
 FUTURE_LOOKING_KEYWORDS = ["未来一周", "下周", "未来", "预测", "趋势", "展望"]
 
 SearchFetcher = Callable[[httpx.AsyncClient, str, int], Any]
@@ -56,7 +64,7 @@ SEARCH_ENGINE_OPTIONS: List[Dict[str, str]] = [
 
 def should_use_web_research(prompt: str) -> bool:
     lowered = prompt.lower()
-    return any(keyword.lower() in lowered for keyword in TIME_SENSITIVE_KEYWORDS)
+    return any(keyword.lower() in lowered for keyword in TIME_SENSITIVE_KEYWORDS + REAL_DATA_VISUAL_KEYWORDS)
 
 
 def _normalize_whitespace(text: str) -> str:
@@ -515,6 +523,92 @@ def _resolve_search_providers(search_engine: str | None) -> Tuple[str, List[Tupl
 
     supported = ", ".join(option["value"] for option in SEARCH_ENGINE_OPTIONS)
     raise ValueError(f"不支持的搜索引擎：{search_engine}，可选值：{supported}")
+
+
+async def collect_research_results(
+    queries: List[str],
+    *,
+    search_engine: str | None = None,
+    per_query_limit: int = 3,
+    excerpt_limit_per_query: int = 1,
+    max_total: int = 10,
+    excerpt_chars: int = 900,
+) -> Dict[str, Any]:
+    """面向深度调研流水线的多查询检索：逐条查询词执行搜索引擎降级链，合并去重并抓取正文摘录。
+
+    与 maybe_augment_prompt_with_web_research 的单查询整段注入不同，本函数返回结构化结果，
+    供调用方按章节组织事实提取。任何查询失败都会记录并继续，不抛出异常。
+    """
+    normalized_queries: List[str] = []
+    for raw in queries:
+        query = _normalize_whitespace(str(raw or ""))[:120]
+        if query and query not in normalized_queries:
+            normalized_queries.append(query)
+    if not normalized_queries:
+        return {"results": [], "used_providers": [], "errors": [], "queries_tried": 0}
+
+    selected_provider_label, providers = _resolve_search_providers(search_engine)
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+    }
+
+    all_results: List[Dict[str, str]] = []
+    used_providers: List[str] = []
+    provider_errors: List[str] = []
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0, headers=headers, follow_redirects=True) as client:
+            for query in normalized_queries:
+                query_results: List[Dict[str, str]] = []
+                for idx, (provider_name, fetcher) in enumerate(providers):
+                    try:
+                        fetched = await fetcher(client, query, limit=per_query_limit)
+                        if fetched:
+                            for item in fetched:
+                                item["query"] = query
+                            query_results.extend(fetched)
+                            if provider_name not in used_providers:
+                                used_providers.append(provider_name)
+                            break
+                        provider_errors.append(f"{provider_name}({query[:20]}): 无结果")
+                    except Exception as exc:
+                        provider_errors.append(f"{provider_name}({query[:20]}): {type(exc).__name__}: {str(exc)[:80]}")
+                        continue
+                if not query_results:
+                    continue
+                deduped = _dedupe_results(query_results, limit=per_query_limit)
+                # 每个查询只给排名前 N 的链接抓正文摘录，控制整体耗时
+                enriched: List[Dict[str, str]] = []
+                for index, item in enumerate(deduped):
+                    next_item = dict(item)
+                    link = str(item.get("link", "")).strip()
+                    if index < excerpt_limit_per_query and link:
+                        try:
+                            page = await fetch_webpage_excerpt(link, client=client, max_chars=excerpt_chars)
+                            if page.get("excerpt"):
+                                next_item["excerpt"] = page["excerpt"]
+                        except Exception as exc:
+                            print(f"[WARN] [Deep Research] 页面摘录失败: {type(exc).__name__}: {str(exc)[:120]}")
+                    enriched.append(next_item)
+                all_results.extend(enriched)
+
+            results = _dedupe_results(all_results, limit=max_total)
+            return {
+                "results": results,
+                "used_providers": used_providers,
+                "errors": provider_errors,
+                "queries_tried": len(normalized_queries),
+                "provider": selected_provider_label,
+            }
+    except Exception as exc:
+        return {
+            "results": _dedupe_results(all_results, limit=max_total),
+            "used_providers": used_providers,
+            "errors": [*provider_errors, f"主流程异常: {type(exc).__name__}: {str(exc)[:100]}"],
+            "queries_tried": len(normalized_queries),
+            "provider": selected_provider_label,
+        }
 
 
 async def maybe_augment_prompt_with_web_research(

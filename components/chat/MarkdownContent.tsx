@@ -117,10 +117,31 @@ export const MarkdownContent = memo(function MarkdownContent({
     });
   }, [renderedHtml]);
 
+  const handleImageContextMenu = useCallback((target: Element) => {
+    if (!(target instanceof HTMLImageElement)) return false;
+    const src = target.currentSrc || target.src;
+    if (!src || src.startsWith("data:")) return false;
+    const name = decodeURIComponent(src.split("/").pop()?.split("?")[0] || "").trim() || "image.png";
+    if (window.electronAPI?.saveMediaFromUrl) {
+      void window.electronAPI.saveMediaFromUrl(src, name);
+    } else {
+      window.open(src, "_blank", "noopener,noreferrer");
+    }
+    return true;
+  }, []);
+
   return (
     <div
       ref={rootRef}
       className={className ? `md-content ${className}` : "md-content"}
+      onContextMenu={(event) => {
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+        if (handleImageContextMenu(target)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
       onClick={(event) => {
         const target = event.target;
         if (!(target instanceof Element)) return;

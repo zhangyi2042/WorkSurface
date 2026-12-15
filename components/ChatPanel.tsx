@@ -116,6 +116,12 @@ interface AssistantConfirmBlock {
   retryContent?: string;
 }
 
+interface AssistantToolGroupBlock {
+  id: string;
+  type: "tool_group";
+  items: AssistantToolBlock[];
+}
+
 type AssistantMessageBlock =
   | AssistantThinkingBlock
   | AssistantTextBlock
@@ -123,8 +129,16 @@ type AssistantMessageBlock =
   | AssistantStatusBlock
   | AssistantInterludeBlock
   | AssistantToolBlock
+  | AssistantToolGroupBlock
   | AssistantFilesBlock
   | AssistantConfirmBlock;
+
+interface StreamStatusArtifact {
+  kind: "image" | "file";
+  name: string;
+  path?: string;
+  url?: string;
+}
 
 interface StreamStatusEvent {
   id: string;
@@ -142,6 +156,7 @@ interface StreamStatusEvent {
   confirmOnceLabel?: string;
   dismissLabel?: string;
   retryContent?: string;
+  artifact?: StreamStatusArtifact;
 }
 
 type ConversationRequestAttachment = {
@@ -340,9 +355,29 @@ const buildAssistantBlocks = (params: {
   const statusEvents = Array.isArray(params.statusEvents) ? params.statusEvents.filter((item) => item?.message) : [];
   const sources = Array.isArray(params.webSources) ? params.webSources.filter((item) => item.title && item.link) : [];
   const attachments = Array.isArray(params.attachments) ? params.attachments.filter((item) => item?.attachment_id && item?.filename) : [];
+  const artifactAttachments: UploadedAttachment[] = [];
 
   if (statusEvents.length > 0) {
+    const pushToolBlock = (toolBlock: AssistantToolBlock) => {
+      const last = blocks[blocks.length - 1];
+      if (last?.type === "tool_group") {
+        last.items.push(toolBlock);
+      } else {
+        blocks.push({ id: `${params.messageId}-toolgroup-${toolBlock.id}`, type: "tool_group", items: [toolBlock] });
+      }
+    };
     for (const event of statusEvents) {
+      if (event.artifact) {
+        artifactAttachments.push({
+          attachment_id: `artifact:${event.artifact.path || event.artifact.name}`,
+          filename: event.artifact.name,
+          kind: event.artifact.kind,
+          download_url: event.artifact.url,
+          original_path: event.artifact.path,
+        } as UploadedAttachment);
+        // 产物由附件卡片承接展示，不再渲染 status 条
+        continue;
+      }
       if (event.confirmAction === "switch_local_system_mode" && event.confirmMode) {
         blocks.push({
           id: `${params.messageId}-confirm-${event.id}`,
@@ -360,7 +395,7 @@ const buildAssistantBlocks = (params: {
       }
 
       if (event.blockKind === "tool") {
-        blocks.push({
+        pushToolBlock({
           id: `${params.messageId}-tool-${event.id}`,
           type: "tool",
           title: event.title || event.label || "工具",
@@ -411,11 +446,28 @@ const buildAssistantBlocks = (params: {
     });
   }
 
-  if (attachments.length > 0) {
+  const mergedAttachments = [...attachments];
+  for (const artifactItem of artifactAttachments) {
+    if (mergedAttachments.some((item) => item.attachment_id === artifactItem.attachment_id)) {
+      continue;
+    }
+    // 正文已用 markdown 图片语法内嵌该产物（如 ![...](/generated-media/x.png)），不再重复出卡片；
+    // 仅纯文本提及文件名（无 ![ 引用）时仍保留卡片，保证产物可见
+    const artifactUrl = String(artifactItem.download_url || "");
+    const artifactName = String(artifactItem.filename || "");
+    const referencedInline =
+      (artifactUrl && cleanContent.includes(artifactUrl)) ||
+      (artifactName && cleanContent.includes("![") && cleanContent.includes(artifactName));
+    if (referencedInline) {
+      continue;
+    }
+    mergedAttachments.push(artifactItem);
+  }
+  if (mergedAttachments.length > 0) {
     blocks.push({
       id: `${params.messageId}-files`,
       type: "files",
-      attachments,
+      attachments: mergedAttachments,
     });
   }
 
@@ -482,7 +534,18 @@ const normalizeStreamStatusEvent = (payload: any): StreamStatusEvent | null => {
     confirmOnceLabel: String(payload.confirm_once_label || "").trim() || undefined,
     dismissLabel: String(payload.dismiss_label || "").trim() || undefined,
     retryContent: String(payload.retry_content || "").trim() || undefined,
+    artifact: normalizeStreamArtifact(payload.artifact),
   };
+};
+
+const normalizeStreamArtifact = (raw: any): StreamStatusArtifact | undefined => {
+  if (!raw || typeof raw !== "object") return undefined;
+  const name = String(raw.name || "").trim();
+  if (!name) return undefined;
+  const kind = String(raw.kind || "").trim() === "image" ? "image" : "file";
+  const url = String(raw.url || "").trim() || undefined;
+  const path = String(raw.path || "").trim() || undefined;
+  return { kind, name, url, path };
 };
 
 const mergeStreamStatusEvents = (events: StreamStatusEvent[] | undefined, nextEvent: StreamStatusEvent) => {
@@ -710,6 +773,7 @@ export default function ChatPanel({
   const [isDragOver, setIsDragOver] = useState(false);
   const [previewImage, setPreviewImage] = useState<{ src: string; name: string } | null>(null);
   const [expandedReasoningMessageIds, setExpandedReasoningMessageIds] = useState<Record<string, boolean>>({});
+  const [expandedToolGroups, setExpandedToolGroups] = useState<Record<string, boolean>>({});
   const [streamingAssistantMessageId, setStreamingAssistantMessageId] = useState<string | null>(null);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
@@ -1489,6 +1553,44 @@ export default function ChatPanel({
     return normalized || "WorkSurface";
   };
 
+  const cleanExportHeading = (value: string) =>
+    String(value || "")
+      .replace(/^#{1,6}\s*/, "")
+      .replace(/^[^0-9A-Za-z\u4e00-\u9fa5]+/, "")
+      .replace(/[*_`~]+/g, "")
+      .trim();
+
+  const buildAssistantWordSections = (content: string) => {
+    const lines = String(content || "").replace(/\r\n/g, "\n").split("\n");
+    const sections: Array<{ heading: string; content: string }> = [];
+    let currentHeading = "正文";
+    let currentLines: string[] = [];
+
+    const flush = () => {
+      const text = currentLines.join("\n").trim();
+      if (!text) return;
+      sections.push({ heading: currentHeading, content: text });
+      currentLines = [];
+    };
+
+    for (const rawLine of lines) {
+      const line = rawLine.trimEnd();
+      const headingMatch = line.trim().match(/^(#{1,6})\s+(.+)$/);
+      if (headingMatch) {
+        flush();
+        currentHeading = cleanExportHeading(headingMatch[2]) || "正文";
+        continue;
+      }
+      currentLines.push(line);
+    }
+
+    flush();
+
+    return sections.length > 0
+      ? sections
+      : [{ heading: "正文", content: String(content || "").trim() }];
+  };
+
   const downloadExportedBlob = (blob: Blob, fallbackTitle: string, format: "word", response: Response) => {
     const contentDisposition = response.headers.get("Content-Disposition");
     let filename = `${fallbackTitle}.${format === "word" ? "docx" : format}`;
@@ -1522,15 +1624,10 @@ export default function ChatPanel({
   const exportAssistantMessageToWord = async (message: ChatMessage) => {
     const content = (message.content || "").trim();
     if (!content) return;
-    const title = sanitizeExportFilename(content.split("\n").find((line) => line.trim())?.slice(0, 24) || "AI回复");
-    const sections = content
-      .split(/\n{2,}/)
-      .map((block) => block.trim())
-      .filter(Boolean)
-      .map((block, index) => ({
-        heading: index === 0 ? "正文" : `补充内容 ${index}`,
-        content: block,
-      }));
+    const title = sanitizeExportFilename(
+      cleanExportHeading(content.split("\n").find((line) => line.trim()) || "").slice(0, 24) || "AI回复"
+    );
+    const sections = buildAssistantWordSections(content);
 
     const response = await fetch(`${EXPORT_API_BASE}/export`, {
       method: "POST",
@@ -1539,10 +1636,9 @@ export default function ChatPanel({
       },
       body: JSON.stringify({
         format: "word",
-        doc_type: "report",
+        doc_type: "meeting",
         data: {
           title,
-          summary: content,
           sections,
         },
       }),
@@ -2512,13 +2608,21 @@ export default function ChatPanel({
                 key={att.attachment_id}
                 className="chat-image-card rounded-xl overflow-hidden border border-white/10 bg-black/20 w-[180px] max-w-[180px] cursor-zoom-in"
                 onDoubleClick={() => setPreviewImage({ src: previewSrc, name: att.filename })}
-                title="双击查看原图"
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void saveAttachmentAs(att);
+                }}
+                title="双击查看原图，右键另存为"
               >
                 <img
                   src={previewSrc}
                   alt={att.filename}
                   className="block w-full h-[120px] object-cover"
                 />
+                <div className="px-2 py-1 text-[11px] ui-text-dim truncate" title={att.filename}>
+                  {att.filename}
+                </div>
               </div>
             );
           }
@@ -2689,7 +2793,60 @@ export default function ChatPanel({
         );
       }
 
+      if (block.type === "tool_group") {
+        const items = block.items;
+        const allDone = items.every((item) => item.state !== "running");
+        const failCount = items.filter((item) => item.state === "error").length;
+        const isSingle = items.length === 1;
+        const expanded = expandedToolGroups[block.id] ?? !allDone;
+        const summary = allDone
+          ? failCount > 0
+            ? `已调用 ${items.length} 个工具 · ${failCount} 个失败`
+            : `已调用 ${items.length} 个工具`
+          : `正在使用工具（${items.filter((item) => item.state === "running").length} 个进行中）`;
+
+        const renderToolRow = (item: AssistantToolBlock) => (
+          <div key={item.id} className="flex items-center gap-2 py-[3px] text-xs min-w-0">
+            {item.state === "running" ? (
+              <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-[color:var(--accent)] animate-pulse" />
+            ) : item.state === "error" ? (
+              <span className="flex-shrink-0 text-[color:var(--danger)]">✗</span>
+            ) : (
+              <span className="flex-shrink-0 text-[color:var(--accent)]">✓</span>
+            )}
+            <span className="flex-shrink-0 ui-text-dim">{item.title}</span>
+            {item.content && (
+              <span className="truncate ui-text-dim opacity-70" title={item.content}>{item.content}</span>
+            )}
+          </div>
+        );
+
+        if (isSingle) {
+          return (
+            <div key={block.id} className="mb-2 rounded-lg border border-white/8 bg-white/[0.03] px-3 py-1.5">
+              {renderToolRow(items[0])}
+            </div>
+          );
+        }
+        return (
+          <div key={block.id} className="mb-2 rounded-lg border border-white/8 bg-white/[0.03] px-3 py-1.5">
+            <button
+              type="button"
+              onClick={() => setExpandedToolGroups((prev) => ({ ...prev, [block.id]: !expanded }))}
+              className="flex w-full items-center gap-1.5 py-[3px] text-xs ui-text-dim hover:ui-text transition"
+              aria-expanded={expanded}
+            >
+              {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+              <span className={failCount > 0 && allDone ? "text-[color:var(--danger)]" : ""}>{summary}</span>
+              {!allDone && <span className="h-1.5 w-1.5 rounded-full bg-[color:var(--accent)] animate-pulse" />}
+            </button>
+            {expanded && <div className="mt-0.5 border-t border-white/5 pt-0.5">{items.map(renderToolRow)}</div>}
+          </div>
+        );
+      }
+
       if (block.type === "tool") {
+        // 兼容历史消息中的独立工具块
         const stateClass = block.state === "error"
           ? "border-[color:var(--danger)]/30"
           : block.state === "done"

@@ -9,6 +9,7 @@ backend_dir = project_root / "backend"
 
 hiddenimports = []
 hiddenimports += collect_submodules("report_studio")
+hiddenimports += collect_submodules("questionnaire_report")
 hiddenimports += collect_submodules("openpyxl")
 hiddenimports += collect_submodules("et_xmlfile")
 

@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 
 import { Image as ImageIcon, Info, Sparkles } from "lucide-react";
 
 import { resolveMediaUrl } from "./mediaApi";
-import type { MediaPreviewItem } from "./types";
+import { getMediaModeLabel, type MediaPreviewItem } from "./types";
 
 interface ResultPreviewProps {
   API_BASE: string;
@@ -13,6 +14,9 @@ interface ResultPreviewProps {
   isGenerating: boolean;
   error: string;
   onOpenOriginal: () => void;
+  customCanvas?: ReactNode;
+  title?: string;
+  helpText?: string;
 }
 
 export default function ResultPreview({
@@ -21,6 +25,9 @@ export default function ResultPreview({
   isGenerating,
   error,
   onOpenOriginal,
+  customCanvas,
+  title = "生成结果",
+  helpText = "双击图片打开原图，生成结果会先缓存到左侧图库，按需自定义保存位置",
 }: ResultPreviewProps) {
   const imageUrl = result ? resolveMediaUrl(API_BASE, result.preview_url) : "";
   const [fileSizeBytes, setFileSizeBytes] = useState<number | null>(null);
@@ -88,15 +95,15 @@ export default function ResultPreview({
     <div className="media-studio-panel flex-1 flex flex-col gap-4 bg-white/5 backdrop-blur-md p-5 rounded-xl border border-white/10 h-full shadow-xl min-w-0">
       <div className="media-result-header flex items-start justify-between gap-4">
         <div className="media-result-header-copy">
-          <h2 className="media-result-title font-semibold text-gray-200">生成结果</h2>
-          <p className="media-result-help text-sm text-gray-500 mt-1">双击图片打开原图，生成结果会先缓存到左侧图库，按需自定义保存位置</p>
+          <h2 className="media-result-title font-semibold text-gray-200">{title}</h2>
+          <p className="media-result-help text-sm text-gray-500 mt-1">{helpText}</p>
         </div>
       </div>
 
       <div
         className="media-result-canvas flex-1 min-h-0 rounded-xl border border-white/10 bg-black/20 overflow-hidden flex items-center justify-center"
         onDoubleClick={() => {
-          if (result) {
+          if (result && !customCanvas) {
             onOpenOriginal();
           }
         }}
@@ -104,8 +111,10 @@ export default function ResultPreview({
         {isGenerating ? (
           <div className="media-result-state media-result-state--loading text-gray-400 flex flex-col items-center gap-3">
             <Sparkles className="animate-pulse" size={48} />
-            <span>正在调用 ComfyUI 生成图片，请稍候...</span>
+            <span>正在处理图片，请稍候...</span>
           </div>
+        ) : customCanvas ? (
+          customCanvas
         ) : result ? (
           <img src={imageUrl} alt="生成图片" className="w-full h-full object-contain cursor-zoom-in" />
         ) : (
@@ -128,9 +137,11 @@ export default function ResultPreview({
           任务信息
         </div>
         <div className="media-result-meta-body space-y-2 text-sm text-gray-400 break-all">
-          <div>模式：{result?.mode === "img2img" ? "图生图" : "文生图"}</div>
+          <div>模式：{result ? getMediaModeLabel(result.mode) : "-"}</div>
           <div>尺寸：{result ? `${result.width} x ${result.height}` : "-"}</div>
           <div>比例：{result?.ratio || "-"}</div>
+          {result?.template_label ? <div>模板：{result.template_label}</div> : null}
+          {result?.location_text ? <div>地点：{result.location_text}</div> : null}
           <div>文件大小：{fileSizeBytes == null ? "-" : formatBytes(fileSizeBytes)}</div>
           <div>生成时间：{result?.created_at || "-"}</div>
         </div>

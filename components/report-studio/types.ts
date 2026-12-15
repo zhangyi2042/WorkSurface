@@ -58,6 +58,7 @@ export interface WorkspaceSummary {
   data_file?: {
     original_name: string;
     stored_name: string;
+    path?: string;
     text_length: number;
     question_count: number;
     preview_text: string;

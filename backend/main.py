@@ -16,29 +16,40 @@ from fastapi.responses import StreamingResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from chat_history_api import ChatHistoryRouteDeps, register_chat_history_routes
+from chat_route_module import ChatRouteDeps, register_chat_routes
+from document_ppt_module import DocumentPptRouteDeps, register_document_ppt_routes
 # 导入各功能模块
 from document import (
-    DEFAULT_MODEL_ID,
-    DEFAULT_VLLM_URL,
-    apply_reasoning_depth_settings,
-    build_vllm_models_url_candidates,
-    resolve_model_id_async,
     stream_chat,
     stream_document,
     stream_ppt_json_from_plan,
     stream_ppt_plan,
 )
+from export_api import ExportRouteDeps, register_export_routes
 from media import stream_media
+from media_module import MediaRouteDeps, register_media_routes
+from photo_roster import export_photo_roster, recognize_photo_roster
 from media_service import (
+    batch_add_checkin_watermark,
+    batch_add_custom_watermark,
+    batch_persist_checkin_watermark_exports,
+    batch_remove_watermarks,
     delete_generated_media_item,
     expand_media_prompt,
     generate_media_asset,
+    get_batch_watermark_samples,
     get_generated_media_dir,
     list_generated_media_library,
+    list_installed_fonts,
+    render_batch_watermark_preview,
 )
 from report import stream_report
-from report_studio import ReportStudioService
+from report_organize_module import ReportOrganizeRouteDeps, register_report_organize_routes
+from report_studio import ReportStudioRouteDeps, ReportStudioService, register_report_studio_routes
+from questionnaire_report import DataReportService, register_data_report_routes
 from web_research import fetch_webpage_excerpt
+from web_attachment_api import WebAttachmentRouteDeps, register_web_attachment_routes
 
 
 def _sanitize_vllm_url(value: object) -> str:
@@ -60,7 +71,14 @@ from organizer import analyze_and_organize_files
 from export_generator import ExportGenerator
 from ppt_code_exporter import PPTCodeExporter
 from ppt_slide_ir import render_ppt_from_slide_ir
+from reasoning_utils import apply_reasoning_depth_settings
 from runtime_paths import ensure_data_dir, get_backend_code_dir
+from shared_vllm import (
+    DEFAULT_MODEL_ID,
+    DEFAULT_VLLM_URL,
+    build_vllm_models_url_candidates,
+    resolve_model_id_async,
+)
 from smart_chat import SmartChatRouteDeps, register_smart_chat_routes
 
 
@@ -100,6 +118,7 @@ VLLM_MODEL = (
     or ""
 ).strip()
 REPORT_STUDIO = ReportStudioService()
+DATA_REPORT = DataReportService()
 
 
 def _normalize_vllm_models_url(vllm_url: Optional[str]) -> str:
@@ -107,134 +126,6 @@ def _normalize_vllm_models_url(vllm_url: Optional[str]) -> str:
 
 
 # ─── Pydantic 模型 ─────────────────────────────────────
-class DocumentRequest(BaseModel):
-    prompt: str
-    type: str = "meeting"
-    vllm_url: Optional[str] = None  # 可选的 AI 地址
-    model: Optional[str] = None
-    reasoning_depth: Optional[str] = None
-    temperature: Optional[float] = None
-    top_p: Optional[float] = None
-    max_tokens: int = 4096  # AI 最大生成 token 数
-    search_engine: Optional[str] = "auto"
-
-
-class MediaRequest(BaseModel):
-    prompt: str
-    media_type: str = "image"
-    ratio: str = "16:9"
-
-
-class MediaPromptExpandRequest(BaseModel):
-    prompt: str
-    vllm_url: Optional[str] = None
-    model: str = ""
-    reasoning_depth: Optional[str] = None
-    temperature: Optional[float] = None
-    top_p: Optional[float] = None
-    max_tokens: Optional[int] = None
-
-
-class ReportRequest(BaseModel):
-    prompt: str
-    type: str = "project"
-    max_tokens: int = 16384  # AI 最大生成 token 数
-    search_engine: Optional[str] = "auto"
-    vllm_url: Optional[str] = None
-    model: Optional[str] = None
-    reasoning_depth: Optional[str] = None
-    temperature: Optional[float] = None
-    top_p: Optional[float] = None
-
-
-class ReportStudioWorkspaceCreateRequest(BaseModel):
-    report_title: str = "调研分析报告"
-    output_dir: str = ""
-
-
-class ReportStudioSectionGenerateRequest(BaseModel):
-    report_title: str = "调研分析报告"
-    max_tokens: int = 4096
-    search_engine: Optional[str] = "auto"
-    vllm_url: Optional[str] = None
-    model: Optional[str] = None
-    reasoning_depth: Optional[str] = None
-    temperature: Optional[float] = None
-    top_p: Optional[float] = None
-    use_data: bool = True
-    insert_charts: bool = True
-
-
-class ReportStudioSectionSaveRequest(BaseModel):
-    content: str = ""
-
-
-class ReportStudioBuildRequest(BaseModel):
-    report_title: str = "调研分析报告"
-    output_dir: str = ""
-    sections: list[dict]
-    append_questionnaires: bool = True
-    questionnaire_horizontal: bool = True
-    insert_charts: bool = True
-
-
-class ReportStudioAssetSelectRequest(BaseModel):
-    stored_name: str
-
-
-class OrganizeRequest(BaseModel):
-    directory_path: str
-    vllm_url: str = None  # 可选的 AI 地址
-    model: Optional[str] = None
-    reasoning_depth: Optional[str] = None
-    temperature: Optional[float] = None
-    top_p: Optional[float] = None
-    max_tokens: int = 4096  # AI 最大生成 token 数
-
-
-class ExportRequest(BaseModel):
-    """文件导出请求"""
-    data: dict  # JSON 数据
-    format: str  # word, ppt, excel, pdf
-    doc_type: str = "meeting"  # meeting, report, etc.
-    planned_slides: Optional[int] = None  # PPT 计划页数（来自 Phase 1 的设计方案）
-    plan: Optional[str] = None  # Phase 1 设计方案文本，用于跨阶段验证
-    plan_manifest: Optional[dict] = None  # Phase 1 最小结构化计划结果
-
-
-class PPTPlanRequest(BaseModel):
-    """PPT计划生成请求"""
-    prompt: str
-    vllm_url: Optional[str] = None
-    model: Optional[str] = None
-    reasoning_depth: Optional[str] = None
-    temperature: Optional[float] = None
-    top_p: Optional[float] = None
-    max_tokens: int = 4096  # AI 最大生成 token 数
-    search_engine: Optional[str] = "auto"
-    planned_slides: Optional[int] = None
-    plan_manifest: Optional[dict] = None
-
-
-class ChatRequest(BaseModel):
-    """智能对话请求"""
-    messages: list  # 对话历史消息列表
-    vllm_url: Optional[str] = None  # 可选的 AI 地址
-    model: Optional[str] = None
-    reasoning_depth: Optional[str] = None
-    temperature: Optional[float] = None
-    top_p: Optional[float] = None
-    max_tokens: int = 4096  # AI 最大生成 token 数
-    attachments: list = []  # 可选：附件引用列表 [{attachment_id: string}]
-    search_engine: Optional[str] = "auto"
-    force_web_search: bool = False
-    local_system_mode: Optional[str] = "auto"
-
-
-class WebFetchRequest(BaseModel):
-    url: str
-
-
 TEXT_LIKE_EXTENSIONS = {
     ".txt", ".md", ".csv", ".json", ".xml", ".html", ".htm", ".yaml", ".yml", ".log", ".ini", ".cfg"
 }
@@ -2813,1176 +2704,123 @@ async def options_handler(path: str):
     return {"message": "OK"}
 
 
-# ─── 文档生成路由 ──────────────────────────────────────
-@app.post("/document")
-async def generate_document(req: DocumentRequest):
-    """流式生成文档（会议纪要/工作报告）"""
-    if not req.prompt.strip():
-        raise HTTPException(status_code=400, detail="请输入内容")
-    req.model = await resolve_model_id_async(req.model, req.vllm_url)
-
-    async def event_stream() -> AsyncGenerator[str, None]:
-        try:
-            async for chunk in stream_document(
-                req.prompt,
-                req.type,
-                req.vllm_url,
-                req.max_tokens,
-                req.search_engine,
-                model=req.model,
-                reasoning_depth=req.reasoning_depth,
-                temperature=req.temperature,
-                top_p=req.top_p,
-            ):
-                yield chunk
-        except Exception as e:
-            error_msg = f"\n[ERROR] 生成失败：{str(e)}"
-            yield error_msg
-
-    return StreamingResponse(
-        content=event_stream(),
-        media_type="text/plain; charset=utf-8",
-    )
-
-
-@app.post("/document/upload")
-async def generate_document_with_uploads(
-    prompt: str = Form(""),
-    type: str = Form("meeting"),
-    vllm_url: Optional[str] = Form(None),
-    model: Optional[str] = Form(None),
-    reasoning_depth: Optional[str] = Form(None),
-    temperature: Optional[float] = Form(None),
-    top_p: Optional[float] = Form(None),
-    max_tokens: int = Form(4096),
-    search_engine: Optional[str] = Form("auto"),
-    files: list[UploadFile] | None = File(None),
-):
-    """流式生成文档，支持上传文件后由后端统一抽取上下文"""
-    # 动态解析模型：未指定时从 vLLM 查询可用模型
-    resolved_model = await resolve_model_id_async(model, vllm_url)
-    combined_prompt = await _compose_prompt_with_uploaded_files(
-        prompt,
-        files,
-        vllm_url,
-        model=resolved_model,
-    )
-    if not combined_prompt.strip():
-        raise HTTPException(status_code=400, detail="请输入内容")
-
-    async def event_stream() -> AsyncGenerator[str, None]:
-        try:
-            async for chunk in stream_document(
-                combined_prompt,
-                type,
-                vllm_url,
-                max_tokens,
-                search_engine,
-                model=resolved_model,
-                reasoning_depth=reasoning_depth,
-                temperature=temperature,
-                top_p=top_p,
-            ):
-                yield chunk
-        except Exception as e:
-            error_msg = f"\n[ERROR] 生成失败：{str(e)}"
-            yield error_msg
-
-    return StreamingResponse(
-        content=event_stream(),
-        media_type="text/plain; charset=utf-8",
-    )
-
-
-# ─── PPT计划生成路由（阶段1） ───────────────────────────
-@app.post("/ppt/plan")
-async def generate_ppt_plan(req: PPTPlanRequest):
-    """流式生成PPT设计方案（纯自然语言，不包含JSON）"""
-    if not req.prompt.strip():
-        raise HTTPException(status_code=400, detail="请输入内容")
-    req.model = await resolve_model_id_async(req.model, req.vllm_url)
-
-    async def event_stream() -> AsyncGenerator[str, None]:
-        try:
-            async for chunk in stream_ppt_plan(
-                req.prompt,
-                req.vllm_url,
-                req.max_tokens,
-                req.search_engine,
-                model=req.model,
-                reasoning_depth=req.reasoning_depth,
-                temperature=req.temperature,
-                top_p=req.top_p,
-            ):
-                yield chunk
-        except Exception as e:
-            error_msg = f"\n[ERROR] 生成失败：{str(e)}"
-            yield error_msg
-
-    return StreamingResponse(
-        content=event_stream(),
-        media_type="text/plain; charset=utf-8",
-    )
-
-
-@app.post("/ppt/plan/upload")
-async def generate_ppt_plan_with_uploads(
-    prompt: str = Form(""),
-    vllm_url: Optional[str] = Form(None),
-    model: Optional[str] = Form(None),
-    reasoning_depth: Optional[str] = Form(None),
-    temperature: Optional[float] = Form(None),
-    top_p: Optional[float] = Form(None),
-    max_tokens: int = Form(4096),
-    search_engine: Optional[str] = Form("auto"),
-    files: list[UploadFile] | None = File(None),
-):
-    """流式生成 PPT 方案，支持上传文件后由后端统一抽取上下文"""
-    # 动态解析模型：未指定时从 vLLM 查询可用模型
-    resolved_model = await resolve_model_id_async(model, vllm_url)
-    combined_prompt = await _compose_prompt_with_uploaded_files(
-        prompt,
-        files,
-        vllm_url,
-        model=resolved_model,
-    )
-    if not combined_prompt.strip():
-        raise HTTPException(status_code=400, detail="请输入内容")
-
-    async def event_stream() -> AsyncGenerator[str, None]:
-        try:
-            async for chunk in stream_ppt_plan(
-                combined_prompt,
-                vllm_url,
-                max_tokens,
-                search_engine,
-                model=resolved_model,
-                reasoning_depth=reasoning_depth,
-                temperature=temperature,
-                top_p=top_p,
-            ):
-                yield chunk
-        except Exception as e:
-            error_msg = f"\n[ERROR] 生成失败：{str(e)}"
-            yield error_msg
-
-    return StreamingResponse(
-        content=event_stream(),
-        media_type="text/plain; charset=utf-8",
-    )
-
-
-# ─── PPT 结构生成路由（阶段2） ───────────────────────────
-@app.post("/ppt/generate-json")
-async def generate_ppt_json(req: PPTPlanRequest):
-    """基于已确认的计划生成受限 SlideIR 结构（SSE 流式传输）"""
-    if not req.prompt.strip():
-        raise HTTPException(status_code=400, detail="请输入内容")
-
-    # 动态解析模型：未指定时从 vLLM 查询可用模型
-    req.model = await resolve_model_id_async(req.model, req.vllm_url)
-
-    async def event_stream() -> AsyncGenerator[str, None]:
-        try:
-            async for chunk in stream_ppt_json_from_plan(
-                req.prompt,
-                req.vllm_url,
-                req.max_tokens,
-                req.search_engine,
-                planned_slides=req.planned_slides,
-                plan_manifest=req.plan_manifest,
-                model=req.model,
-                reasoning_depth=req.reasoning_depth,
-                temperature=req.temperature,
-                top_p=req.top_p,
-            ):
-                yield chunk
-        except Exception as e:
-            error_msg = f"\n[ERROR] 生成失败：{str(e)}"
-            yield error_msg
-
-    return StreamingResponse(
-        content=event_stream(),
-        media_type="text/plain; charset=utf-8",
-    )
-
-
-
-# ─── 智能对话路由 ────────────────────────────────────
-@app.post("/chat")
-async def chat(req: ChatRequest, request: Request):
-    """流式智能对话"""
-    if not req.messages or len(req.messages) == 0:
-        raise HTTPException(status_code=400, detail="请提供对话消息")
-
-    # 动态解析模型 ID：未指定时从 vLLM 查询可用模型
-    resolved_model = await resolve_model_id_async(req.model, req.vllm_url)
-    req.model = resolved_model
-
-    messages = req.messages
-    attachments = req.attachments or []
-
-    last_user_text = ""
-    pending_install_context = None
-    if isinstance(messages, list):
-        for msg in reversed(messages):
-            if isinstance(msg, dict) and msg.get("role") == "user":
-                content = msg.get("content", "")
-                if isinstance(content, str):
-                    last_user_text = content
-                break
-        pending_install_context = _find_pending_install_context(messages)
-
-    effective_attachments = _resolve_effective_chat_attachments(messages, attachments)
-
-    intent_result, _intent_logs = await _classify_chat_intent(
-        last_user_text,
-        attachments=effective_attachments,
-        has_pending_install_context=bool(pending_install_context),
-        vllm_url=req.vllm_url,
-        model=req.model,
-        reasoning_depth=req.reasoning_depth,
-        top_p=req.top_p,
-    )
-    chat_intent = str(intent_result.get("intent") or "general_chat")
-    install_target_from_intent = str(intent_result.get("install_target") or "").strip()
-
-    if chat_intent == "install_confirmation" and pending_install_context:
-        packages_to_install, original_user_text, original_attachments, original_user_index, _install_prompt_index = pending_install_context
-
-        async def install_stream() -> AsyncGenerator[str, None]:
-            yield f"正在安装缺失组件：{', '.join(packages_to_install)}\n"
-            ok, install_output = _install_python_packages(packages_to_install)
-            if not ok:
-                yield f"安装失败：\n{install_output}\n"
-                return
-
-            still_missing = _verify_installed_packages(packages_to_install)
-            if still_missing:
-                yield (
-                    "安装命令已执行，但当前后端进程仍未检测到这些组件："
-                    f"{', '.join(still_missing)}\n"
-                    "这通常表示组件被安装到了别的 Python 环境，或当前进程需要重载模块缓存。\n"
-                    "我已停止自动续跑，避免再次进入缺失依赖提示。"
-                )
-                if install_output:
-                    yield f"\n安装输出：\n{install_output}\n"
-                return
-
-            yield "安装完成，继续处理你之前的需求...\n"
-
-            resumed_messages = []
-            if isinstance(messages, list):
-                resumed_messages = list(messages[:original_user_index])
-            resumed_messages.append(
-                {
-                    "role": "user",
-                    "content": original_user_text,
-                    "attachments": original_attachments,
-                }
-            )
-            resumed_messages.append(
-                {
-                    "role": "system",
-                    "content": "上一轮缺失组件已安装完成。请直接处理刚才那条真实用户需求，不要再次进入安装确认流程。",
-                }
-            )
-
-            resumed_request = ChatRequest(
-                messages=resumed_messages,
-                vllm_url=req.vllm_url,
-                model=req.model,
-                reasoning_depth=req.reasoning_depth,
-                temperature=req.temperature,
-                top_p=req.top_p,
-                max_tokens=req.max_tokens,
-                attachments=original_attachments,
-                search_engine=req.search_engine,
-                force_web_search=req.force_web_search,
-                local_system_mode=req.local_system_mode,
-            )
-
-            async for chunk in (await chat(resumed_request, request)).body_iterator:
-                if isinstance(chunk, bytes):
-                    yield chunk.decode("utf-8", errors="ignore")
-                else:
-                    yield str(chunk)
-
-        return StreamingResponse(
-            content=install_stream(),
-            media_type="text/plain; charset=utf-8",
-        )
-
-    if chat_intent == "local_system":
-        async def local_system_stream() -> AsyncGenerator[str, None]:
-            yield "正在分析本机操作需求...\n"
-            plan, planning_logs = await _plan_local_system_command(
-                last_user_text,
-                req.vllm_url,
-                model=req.model,
-                reasoning_depth=req.reasoning_depth,
-                top_p=req.top_p,
-                local_system_mode=req.local_system_mode,
-            )
-            for item in planning_logs:
-                item = (item or "").strip()
-                if item:
-                    yield item + "\n"
-
-            if not plan:
-                yield "没有生成可执行的本机操作计划，请补充更明确的路径、文件名或目标。\n"
-                return
-
-            if not plan.get("should_execute", False):
-                summary = str(plan.get("summary") or plan.get("reason") or "当前请求不适合直接执行本机命令。")
-                yield summary + "\n"
-                return
-
-            command = str(plan.get("command") or "").strip()
-            cwd = str(plan.get("cwd") or _get_project_root()).strip()
-            summary = str(plan.get("summary") or "执行本机操作").strip()
-
-            if not _is_safe_local_command(command, req.local_system_mode):
-                yield "当前会话模式下已拒绝执行该本机命令。你可以切换到“操作模式”后再试，或换成更明确的安全命令。\n"
-                return
-
-            yield f"执行计划：{summary}\n"
-            yield f"工作目录：{cwd}\n"
-            yield f"命令：{command}\n"
-            yield "正在启动终端执行...\n"
-
-            async for chunk in _stream_powershell_command(command, cwd=cwd):
-                yield chunk
-
-        return StreamingResponse(
-            content=local_system_stream(),
-            media_type="text/plain; charset=utf-8",
-        )
-
-    if chat_intent == "install_request":
-        install_target = install_target_from_intent or _extract_install_target(last_user_text)
-
-        async def direct_install_stream() -> AsyncGenerator[str, None]:
-            if not install_target:
-                yield "没有识别到明确的安装目标，请直接说“帮我安装 包名/软件名”。\n"
-                return
-
-            yield f"正在分析安装目标：{install_target}\n"
-            plan, planning_logs = await _plan_install_command(install_target, last_user_text)
-            for item in planning_logs:
-                item = (item or "").strip()
-                if item:
-                    yield item + "\n"
-
-            if not plan:
-                yield (
-                    "没有为当前目标找到可执行的安装命令。\n"
-                    "你可以补充说明它是 Python 包、Node 包，还是系统软件。"
-                )
-                return
-
-            yield f"已选择安装命令：{plan['display_command']}\n"
-            yield "正在启动终端执行安装...\n"
-
-            async for chunk in _stream_exec_command(plan["exec_args"]):
-                yield chunk
-
-        return StreamingResponse(
-            content=direct_install_stream(),
-            media_type="text/plain; charset=utf-8",
-        )
-
-    missing_packages, missing_external = _collect_missing_components_for_request("", effective_attachments)
-    if missing_packages:
-        async def missing_dependency_stream() -> AsyncGenerator[str, None]:
-            yield (
-                f"当前环境缺少以下可安装组件：{', '.join(missing_packages)}。\n"
-                "如果你确认安装，请直接回复“安装”或“确认安装”，我会先自动安装，再继续处理你的需求。"
-            )
-            if missing_external:
-                yield f"\n另外当前能力还依赖这些外部组件：{', '.join(missing_external)}。"
-
-        return StreamingResponse(
-            content=missing_dependency_stream(),
-            media_type="text/plain; charset=utf-8",
-        )
-
-    messages = await _prepare_chat_messages_with_attachments(
-        messages,
-        effective_attachments,
-        req.vllm_url,
-        model=req.model,
-    )
-
-    export_format = _detect_chat_export_format(last_user_text)
-    if chat_intent == "general_chat" and export_format:
-        async def export_stream() -> AsyncGenerator[str, None]:
-            yield f"正在整理内容并生成{export_format.upper()}文件，请稍候...\n"
-            try:
-                summary, attachment = await _generate_chat_export_artifact(
-                    messages,
-                    last_user_text,
-                    export_format,
-                    vllm_url=req.vllm_url,
-                    model=req.model,
-                    reasoning_depth=req.reasoning_depth,
-                    temperature=req.temperature,
-                    top_p=req.top_p,
-                    max_tokens=req.max_tokens,
-                )
-                yield summary + "\n"
-                yield _format_chat_file_marker(attachment) + "\n"
-            except HTTPException as e:
-                detail = e.detail if isinstance(e.detail, str) else "导出失败"
-                yield f"[ERROR] {detail}"
-            except Exception as e:
-                yield f"[ERROR] 导出失败：{type(e).__name__}: {e}"
-
-        return StreamingResponse(
-            content=export_stream(),
-            media_type="text/plain; charset=utf-8",
-        )
-
-    async def event_stream() -> AsyncGenerator[str, None]:
-        try:
-            async for chunk in stream_chat(
-                messages,
-                req.vllm_url,
-                req.max_tokens,
-                req.search_engine,
-                force_web_search=req.force_web_search,
-                model=req.model,
-                reasoning_depth=req.reasoning_depth,
-                temperature=req.temperature,
-                top_p=req.top_p,
-                local_system_mode=req.local_system_mode,
-            ):
-                yield chunk
-        except Exception as e:
-            error_msg = f"\n[ERROR] 对话失败：{str(e)}"
-            yield error_msg
-
-    return StreamingResponse(
-        content=event_stream(),
-        media_type="text/plain; charset=utf-8",
-    )
-
-
-@app.post("/web/fetch")
-async def web_fetch(req: WebFetchRequest):
-    """抓取网页正文摘录，供前端或聊天链路复用。"""
-    try:
-        result = await fetch_webpage_excerpt(req.url, max_chars=3000)
-        return JSONResponse(result)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    except httpx.HTTPStatusError as exc:
-        raise HTTPException(status_code=exc.response.status_code, detail=f"网页抓取失败：{exc}")
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"网页抓取失败：{type(exc).__name__}: {exc}")
-
-
-@app.post("/chat-attachments/upload")
-async def upload_chat_attachment(file: UploadFile = File(...)):
-    import os
-    import time
-    from uuid import uuid4
-
-    uploads_dir = _get_uploads_dir()
-    original_name = _safe_filename(file.filename or "file")
-    content_type = file.content_type or ""
-    kind = _guess_kind(original_name, content_type)
-
-    data = await file.read()
-    size = len(data)
-    if size <= 0:
-        raise HTTPException(status_code=400, detail="空文件")
-    if size > 30 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="文件过大（最大 30MB）")
-
-    attachment_id = f"{int(time.time() * 1000)}-{uuid4().hex[:8]}"
-    stored_name = f"{attachment_id}__{original_name}"
-    path = os.path.join(uploads_dir, stored_name)
-
-    with open(path, "wb") as f:
-        f.write(data)
-
-    text_excerpt = ""
-    lowered_name = original_name.lower()
-    if lowered_name.endswith(".docx"):
-        doc_text, _ = _extract_docx_text_and_images(path)
-        text_excerpt = doc_text or _extract_office_text(path)
-    elif lowered_name.endswith(".pptx"):
-        ppt_text, _ = _extract_pptx_text_and_images(path)
-        text_excerpt = ppt_text or _extract_office_text(path)
-    elif lowered_name.endswith(".xlsx"):
-        text_excerpt = _extract_xlsx_text(path) or _extract_office_text(path)
-    elif lowered_name.endswith(".txt"):
-        text_excerpt = _extract_txt_text(path)
-    elif original_name.lower().endswith(".pdf"):
-        text_excerpt = _extract_pdf_text(path)
-
-    return JSONResponse({
-        "attachment_id": attachment_id,
-        "filename": original_name,
-        "stored_name": stored_name,
-        "mime_type": content_type,
-        "kind": kind,
-        "size": size,
-        "text_excerpt": text_excerpt,
-        "download_url": f"/uploads/{stored_name}",
-    })
-
-
-# ─── 多媒体生成路由 ────────────────────────────────────
-@app.post("/media/expand-prompt")
-async def expand_multimedia_prompt(req: MediaPromptExpandRequest):
-    """扩写图片生成提示词"""
-    try:
-        # 动态解析模型：未指定时从 vLLM 查询可用模型
-        resolved_model = await resolve_model_id_async(req.model, req.vllm_url)
-        expanded = await expand_media_prompt(
-            req.prompt,
-            vllm_url=req.vllm_url,
-            model=resolved_model,
-            reasoning_depth=req.reasoning_depth,
-            temperature=req.temperature,
-            top_p=req.top_p,
-            max_tokens=req.max_tokens,
-        )
-        return JSONResponse({"prompt": expanded})
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"提示词扩写失败：{str(e)}") from e
-
-
-@app.post("/media/generate")
-async def generate_multimedia_image(
-    prompt: str = Form(...),
-    negative_prompt: str = Form(""),
-    media_type: str = Form("image"),
-    mode: str = Form("txt2img"),
-    ratio: str = Form("16:9"),
-    width: Optional[int] = Form(None),
-    height: Optional[int] = Form(None),
-    comfyui_url: Optional[str] = Form(None),
-    output_dir: Optional[str] = Form(None),
-    source_image: UploadFile | None = File(None),
-    source_images: list[UploadFile] | None = File(None),
-):
-    """使用 ComfyUI 生成图片，支持文生图和图生图"""
-    try:
-        upload_files: list[UploadFile] = []
-        if source_image is not None:
-            upload_files.append(source_image)
-        if source_images:
-            upload_files.extend(source_images)
-
-        source_image_bytes_list: list[bytes] = []
-        source_image_names: list[str] = []
-        source_content_types: list[str | None] = []
-        for upload_file in upload_files:
-            source_image_bytes_list.append(await upload_file.read())
-            source_image_names.append(upload_file.filename or "")
-            source_content_types.append(upload_file.content_type)
-
-        result = await generate_media_asset(
-            prompt=prompt,
-            negative_prompt=negative_prompt,
-            media_type=media_type,
-            mode=mode,
-            ratio=ratio,
-            width=width,
-            height=height,
-            comfyui_url=comfyui_url,
-            output_dir=output_dir,
-            source_image_bytes_list=source_image_bytes_list,
-            source_image_names=source_image_names,
-            source_content_types=source_content_types,
-        )
-        return JSONResponse(result)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
-    except httpx.HTTPStatusError as e:
-        detail = e.response.text if e.response is not None else str(e)
-        raise HTTPException(status_code=502, detail=f"ComfyUI 调用失败：{detail}") from e
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"图片生成失败：{str(e)}") from e
-
-
-@app.get("/media/library")
-async def get_multimedia_library(limit: int = 200):
-    """获取当前项目缓存目录中的已生成图片列表"""
-    try:
-        return JSONResponse({"items": list_generated_media_library(limit=limit)})
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"读取图库失败：{str(e)}") from e
-
-
-@app.delete("/media/library/{filename}")
-async def delete_multimedia_library_item(filename: str):
-    """删除当前项目缓存目录中的指定图片及其元数据"""
-    try:
-        deleted = delete_generated_media_item(filename)
-        if not deleted:
-            raise HTTPException(status_code=404, detail="图片不存在或已被删除")
-        return JSONResponse({"success": True, "filename": filename})
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"删除图片失败：{str(e)}") from e
-
-
-@app.post("/media")
-async def generate_media(req: MediaRequest):
-    """流式生成媒体（图片/视频）"""
-    if not req.prompt.strip():
-        raise HTTPException(status_code=400, detail="请输入描述")
-
-    async def event_stream() -> AsyncGenerator[str, None]:
-        try:
-            async for chunk in stream_media(req.prompt, req.media_type, req.ratio):
-                yield chunk
-        except Exception as e:
-            error_msg = f"\n[ERROR] 生成失败：{str(e)}"
-            yield error_msg
-
-    return StreamingResponse(
-        content=event_stream(),
-        media_type="text/plain; charset=utf-8",
-    )
-
-
-# ─── 报告生成路由 ──────────────────────────────────────
-@app.post("/report")
-async def generate_report(req: ReportRequest):
-    """流式生成报告（项目报告/分析报告）"""
-    if not req.prompt.strip():
-        raise HTTPException(status_code=400, detail="请输入内容")
-    req.model = await resolve_model_id_async(req.model, req.vllm_url)
-
-    async def event_stream() -> AsyncGenerator[str, None]:
-        try:
-            async for chunk in stream_report(
-                req.prompt, req.type, req.max_tokens, req.search_engine,
-                vllm_url=req.vllm_url,
-                model=req.model,
-                reasoning_depth=req.reasoning_depth,
-                temperature=req.temperature,
-                top_p=req.top_p,
-            ):
-                yield chunk
-        except Exception as e:
-            error_msg = f"\n[ERROR] 生成失败：{str(e)}"
-            yield error_msg
-
-    return StreamingResponse(
-        content=event_stream(),
-        media_type="text/plain; charset=utf-8",
-    )
-
-
-# ─── Report Studio 路由 ─────────────────────────────────
-@app.get("/report-studio/templates")
-async def report_studio_templates():
-    return {"sections": REPORT_STUDIO.get_templates()}
-
-
-@app.put("/report-studio/templates")
-async def save_report_studio_templates(payload: dict):
-    sections = payload.get("sections")
-    if not isinstance(sections, list):
-        raise HTTPException(status_code=400, detail="sections 必须是数组")
-    return {"sections": REPORT_STUDIO.save_template_sections(sections)}
-
-
-@app.post("/report-studio/workspaces")
-async def create_report_studio_workspace(req: ReportStudioWorkspaceCreateRequest):
-    return REPORT_STUDIO.create_workspace(req.report_title, req.output_dir)
-
-
-@app.get("/report-studio/workspaces")
-async def list_report_studio_workspaces():
-    return {"items": REPORT_STUDIO.list_workspaces()}
-
-
-@app.get("/report-studio/workspaces/{workspace_id}")
-async def get_report_studio_workspace(workspace_id: str):
-    return REPORT_STUDIO.get_workspace(workspace_id)
-
-
-@app.delete("/report-studio/workspaces/{workspace_id}")
-async def delete_report_studio_workspace(workspace_id: str):
-    REPORT_STUDIO.delete_workspace(workspace_id)
-    return {"success": True}
-
-
-@app.post("/report-studio/workspaces/{workspace_id}/data-file")
-async def upload_report_studio_data_file(workspace_id: str, file: UploadFile = File(...)):
-    if not file.filename:
-        raise HTTPException(status_code=400, detail="未检测到文件名")
-    return await REPORT_STUDIO.upload_data_file(workspace_id, file)
-
-
-@app.post("/report-studio/workspaces/{workspace_id}/questionnaires")
-async def upload_report_studio_questionnaires(workspace_id: str, files: list[UploadFile] = File(...)):
-    if not files:
-        raise HTTPException(status_code=400, detail="请至少上传一个问卷文件")
-    return await REPORT_STUDIO.upload_questionnaire_files(workspace_id, files)
-
-
-@app.post("/report-studio/workspaces/{workspace_id}/assets/{asset_type}")
-async def upload_report_studio_asset(workspace_id: str, asset_type: str, file: UploadFile = File(...)):
-    if asset_type not in {"cover", "background"}:
-        raise HTTPException(status_code=400, detail="不支持的素材类型")
-    if not file.filename:
-        raise HTTPException(status_code=400, detail="未检测到文件名")
-    return await REPORT_STUDIO.upload_report_asset(workspace_id, asset_type, file)
-
-
-@app.delete("/report-studio/workspaces/{workspace_id}/assets/{asset_type}")
-async def delete_report_studio_asset(workspace_id: str, asset_type: str):
-    if asset_type not in {"cover", "background"}:
-        raise HTTPException(status_code=400, detail="不支持的素材类型")
-    return REPORT_STUDIO.remove_report_asset(workspace_id, asset_type)
-
-
-@app.get("/report-studio/galleries/{asset_type}")
-async def list_report_studio_gallery(asset_type: str):
-    return {"items": REPORT_STUDIO.list_gallery_assets(asset_type)}
-
-
-@app.post("/report-studio/galleries/{asset_type}")
-async def add_report_studio_gallery_assets(asset_type: str, files: list[UploadFile] = File(...)):
-    if not files:
-        raise HTTPException(status_code=400, detail="请至少上传一个图片文件")
-    return {"items": await REPORT_STUDIO.add_gallery_assets(asset_type, files)}
-
-
-@app.delete("/report-studio/galleries/{asset_type}/{stored_name}")
-async def delete_report_studio_gallery_asset(asset_type: str, stored_name: str):
-    return {"items": REPORT_STUDIO.delete_gallery_asset(asset_type, stored_name)}
-
-
-@app.post("/report-studio/workspaces/{workspace_id}/assets/{asset_type}/select")
-async def select_report_studio_gallery_asset(
-    workspace_id: str,
-    asset_type: str,
-    payload: ReportStudioAssetSelectRequest,
-):
-    if asset_type not in {"cover", "background"}:
-        raise HTTPException(status_code=400, detail="不支持的素材类型")
-    return REPORT_STUDIO.select_gallery_asset(workspace_id, asset_type, payload.stored_name)
-
-
-@app.post("/report-studio/workspaces/{workspace_id}/sections/{section_id}/generate")
-async def generate_report_studio_section(
-    workspace_id: str,
-    section_id: str,
-    req: ReportStudioSectionGenerateRequest,
-):
-    # 动态解析模型：未指定时从 vLLM 查询可用模型
-    req.model = await resolve_model_id_async(req.model, req.vllm_url)
-
-    async def event_stream() -> AsyncGenerator[str, None]:
-        async for chunk in REPORT_STUDIO.generate_section_stream(
-            workspace_id,
-            section_id=section_id,
-            report_title=req.report_title,
-            max_tokens=req.max_tokens,
-            search_engine=req.search_engine,
-            vllm_url=req.vllm_url,
-            model=req.model,
-            reasoning_depth=req.reasoning_depth,
-            temperature=req.temperature,
-            top_p=req.top_p,
-            use_data=req.use_data,
-            insert_charts=req.insert_charts,
-        ):
-            yield chunk
-
-    return StreamingResponse(content=event_stream(), media_type="text/plain; charset=utf-8")
-
-
-@app.put("/report-studio/workspaces/{workspace_id}/sections/{section_id}")
-async def save_report_studio_section(
-    workspace_id: str,
-    section_id: str,
-    req: ReportStudioSectionSaveRequest,
-):
-    return await REPORT_STUDIO.save_section_content(workspace_id, section_id, req.content)
-
-
-@app.post("/report-studio/workspaces/{workspace_id}/build")
-async def build_report_studio_report(workspace_id: str, req: ReportStudioBuildRequest):
-    content, filename, saved_path = REPORT_STUDIO.build_report(
-        workspace_id,
-        report_title=req.report_title,
-        output_dir=req.output_dir,
-        sections=req.sections,
-        append_questionnaires=req.append_questionnaires,
-        questionnaire_horizontal=req.questionnaire_horizontal,
-        insert_charts=req.insert_charts,
-    )
-    import urllib.parse
-
-    encoded_filename = urllib.parse.quote(filename.encode("utf-8"))
-    headers = {
-        "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_filename}",
-    }
-    if saved_path:
-        headers["X-Saved-Path"] = saved_path
-    return Response(
-        content=content,
-        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        headers=headers,
-    )
-
-
-# ─── 智能整理路由 ──────────────────────────────────────
-@app.post("/organize")
-async def organize_files(req: OrganizeRequest):
-    """智能整理文件到分类文件夹"""
-    if not req.directory_path.strip():
-        raise HTTPException(status_code=400, detail="请提供目录路径")
-    
-    # 动态解析模型：未指定时从 vLLM 查询可用模型
-    req.model = await resolve_model_id_async(req.model, req.vllm_url)
-    # 传入前端提供的 AI 地址
-    result = await analyze_and_organize_files(
-        req.directory_path,
-        req.vllm_url,
-        model=req.model,
-        reasoning_depth=req.reasoning_depth,
-        temperature=req.temperature,
-        top_p=req.top_p,
-        max_tokens=req.max_tokens,
-    )
-    
-    # 始终返回 200，让前端根据 success 字段判断
-    return result
-
-
-# ─── 文件导出路由 ──────────────────────────────────────
-class PPTPreviewCodeRequest(BaseModel):
-    python_code: list[str]
-    plan: str = ""
-    planned_slides: Optional[int] = None
-    plan_manifest: Optional[dict] = None
-
-@app.post("/ppt/preview-code")
-async def preview_ppt_code(req: PPTPreviewCodeRequest):
-    """将 Python 代码转换为前端可渲染的 JSON 格式"""
-    try:
-        from ppt_code_exporter import PPTCodeExporter
-        from ppt_json_extractor import extract_slides_json_from_prs
-        import io
-        from pptx import Presentation
-        
-        # 1. 运行 Python 代码生成二进制 PPTX
-        effective_planned_slides, effective_plan, effective_plan_manifest = _resolve_ppt_plan_context(
-            planned_slides=req.planned_slides,
-            plan=req.plan,
-            plan_manifest=req.plan_manifest,
-        )
-        exporter = PPTCodeExporter(req.python_code, plan=effective_plan, plan_manifest=effective_plan_manifest)
-        pptx_bytes = exporter.generate_ppt(planned_slides=effective_planned_slides)
-        
-        # 2. 读取 PPTX 解析为 JSON
-        prs = Presentation(io.BytesIO(pptx_bytes))
-        slides_json = extract_slides_json_from_prs(prs)
-        
-        return {"success": True, "slides": slides_json}
-    except Exception as e:
-        import traceback
-        return {"success": False, "error": str(e), "traceback": traceback.format_exc()}
-
-
-@app.post("/export")
-async def export_file(req: ExportRequest):
-    """导出文件（Word/PPT/Excel/PDF）"""
-    try:
-        if req.format == "word":
-            generator = ExportGenerator(data=req.data, doc_type=req.doc_type)
-            content = generator.generate_word()
-            media_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            filename = f"{req.data.get('title', 'document')}.docx"
-        elif req.format == "ppt":
-            # 优先支持 SlideIR 模板引擎，其次兼容旧的导出链路
-            python_codes = req.data.get("python_code", [])
-            slide_ir_payload = req.data if isinstance(req.data, dict) and req.data.get("slide_ir") else None
-            effective_planned_slides, effective_plan, effective_plan_manifest = _resolve_ppt_plan_context(
-                data=req.data if isinstance(req.data, dict) else None,
-                planned_slides=req.planned_slides,
-                plan=req.plan,
-                plan_manifest=req.plan_manifest,
-            )
-            if isinstance(slide_ir_payload, dict):
-                payload = dict(slide_ir_payload)
-                if effective_plan_manifest is not None and not payload.get("plan_manifest"):
-                    payload["plan_manifest"] = effective_plan_manifest
-                content = render_ppt_from_slide_ir(payload)
-            elif isinstance(python_codes, list) and len(python_codes) > 0:
-                exporter = PPTCodeExporter(python_codes, plan=effective_plan, plan_manifest=effective_plan_manifest)
-                content = exporter.generate_ppt(planned_slides=effective_planned_slides)
-            else:
-                raise HTTPException(
-                    status_code=400,
-                    detail="PPT 导出失败：未检测到可用的结构化 PPT 数据，请重新生成 PPT。"
-                )
-            media_type = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-            filename = f"{req.data.get('title', 'presentation')}.pptx"
-        elif req.format == "excel":
-            generator = ExportGenerator(data=req.data, doc_type=req.doc_type)
-            content = generator.generate_excel()
-            media_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            filename = f"{req.data.get('title', 'spreadsheet')}.xlsx"
-        elif req.format == "pdf":
-            generator = ExportGenerator(data=req.data, doc_type=req.doc_type)
-            content = generator.generate_pdf()
-            media_type = "application/pdf"
-            filename = f"{req.data.get('title', 'report')}.pdf"
-        else:
-            raise HTTPException(status_code=400, detail=f"不支持的格式：{req.format}")
-        
-        # 处理文件名编码 - 使用RFC 5987标准支持中文
-        import urllib.parse
-        encoded_filename = urllib.parse.quote(filename.encode('utf-8'))
-        
-        return Response(
-            content=content,
-            media_type=media_type,
-            headers={
-                "Content-Disposition": f"attachment; filename*=UTF-8''{encoded_filename}"
-            }
-        )
-    except HTTPException:
-        # HTTP异常直接抛出（如400、404等）
-        raise
-    except Exception as e:
-        # 获取详细的错误信息
-        import traceback
-        error_msg = str(e) if str(e) else f"{type(e).__name__}"
-        full_traceback = traceback.format_exc()
-        
-        print(f"\n[ERROR] 导出失败: {error_msg}")
-        print("[ERROR TRACEBACK]:")
-        print(full_traceback)
-        
-        # PPT格式的特殊错误处理
-        if req.format == "ppt":
-            # 语法错误（AST检查阶段）
-            if "语法错误" in error_msg:
-                return {
-                    "success": False,
-                    "error": error_msg,
-                    "error_type": "syntax_error",
-                    "detail": "兼容导出链路中的页面数据存在语法错误，请重新生成"
-                }
-            
-            # 代码执行错误（运行时错误，如变量未定义、属性错误等）
-            if "代码执行失败" in error_msg or "执行 add_slide_" in error_msg:
-                return {
-                    "success": False,
-                    "error": error_msg,
-                    "error_type": "runtime_error",
-                    "detail": "兼容导出链路存在运行时错误，请重新生成"
-                }
-            
-            # 质量检查错误（检测到占位符/模板内容）
-            if "质量检查未通过" in error_msg or "占位符" in error_msg or "模板残留" in error_msg:
-                debug_details = ""
-                if "命中线索：" in error_msg:
-                    debug_details = error_msg.split("命中线索：", 1)[1].strip()
-                return {
-                    "success": False,
-                    "error": error_msg,
-                    "error_type": "quality_check_failed",
-                    "detail": "AI生成的内容包含占位符或模板文本，请重新生成并确保输出真实内容",
-                    "debug_details": debug_details
-                }
-
-            # 方案对齐错误（与已确认方案的页标题/页码明显不一致）
-            if "方案对齐校验未通过" in error_msg:
-                return {
-                    "success": False,
-                    "error": error_msg,
-                    "error_type": "plan_alignment_failed",
-                    "detail": "兼容导出链路生成结果与已确认方案不一致，请重新生成并严格按方案输出"
-                }
-            
-            # 其他PPT相关错误
-            return {
-                "success": False,
-                "error": error_msg,
-                "error_type": "ppt_generation_error",
-                "detail": "PPT生成过程中发生错误，请重新生成"
-            }
-        
-        # 其他格式的业务错误也返回200状态码，但标记为失败
-        return {
-            "success": False,
-            "error": error_msg,
-            "detail": "导出过程中发生错误"
-        }
-
-
-# ─── 对话历史保存 API ──────────────────────────────
-class ChatHistoryRequest(BaseModel):
-    """对话历史保存请求"""
-    session_id: str
-    messages: list
-    title: str = ""
-    timestamp: int = 0
-    summary_memory: str = ""
-    summary_updated_at: int = 0
-
-
-@app.post("/chat-history/save")
-async def save_chat_history(request: ChatHistoryRequest):
-    """保存对话历史到文件（每个会话只保留一个最新文件）"""
-    from datetime import datetime
-    
-    try:
-        chat_history_dir = _get_chat_history_dir()
-        
-        # 构建文件名：session_id.json（每个会话只有一个文件，覆盖旧版本）
-        raw_timestamp = int(request.timestamp or (datetime.now().timestamp() * 1000))
-        if raw_timestamp < 100_000_000_000:
-            timestamp_ms = raw_timestamp * 1000
-            timestamp_sec = raw_timestamp
-        else:
-            timestamp_ms = raw_timestamp
-            timestamp_sec = raw_timestamp // 1000
-
-        # 清理 session_id 中的特殊字符，确保文件名合法（Windows不允许 : / \ * ? " < > | 以及空格等）
-        safe_session_id = re.sub(r'[:/\\*?"<>|\s]', '-', str(request.session_id))
-        filename = f"{safe_session_id}.json"
-        filepath = os.path.join(chat_history_dir, filename)
-        
-        # 构建保存数据
-        history_data = {
-            "session_id": request.session_id,
-            "title": request.title,
-            "timestamp": timestamp_ms,
-            "created_at": datetime.fromtimestamp(timestamp_sec).isoformat(),
-            "message_count": len(request.messages),
-            "summary_memory": str(request.summary_memory or "").strip(),
-            "summary_updated_at": int(request.summary_updated_at or 0),
-            "messages": request.messages
-        }
-        
-        # 写入JSON文件（覆盖旧文件）
-        with open(filepath, 'w', encoding='utf-8') as f:
-            json.dump(history_data, f, ensure_ascii=False, indent=2)
-
-        return {
-            "success": True,
-            "filepath": filepath,
-            "message_count": len(request.messages)
-        }
-    
-    except Exception as e:
-        print(f"[ERROR] [Chat History] 保存失败: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"保存对话历史失败: {str(e)}")
-
-
-@app.get("/chat-history/list")
-async def list_chat_history():
-    """获取所有对话历史列表"""
-    try:
-        chat_history_dir = _get_chat_history_dir()
-        
-        if not os.path.exists(chat_history_dir):
-            return {"sessions": []}
-        
-        sessions = []
-        for filename in os.listdir(chat_history_dir):
-            if filename.endswith('.json'):
-                filepath = os.path.join(chat_history_dir, filename)
-                try:
-                    with open(filepath, 'r', encoding='utf-8') as f:
-                        data = json.load(f)
-                        sessions.append({
-                            "session_id": data.get("session_id"),
-                            "title": data.get("title", "未命名对话"),
-                            "timestamp": data.get("timestamp", 0),
-                            "message_count": data.get("message_count", 0),
-                            "created_at": data.get("created_at", "")
-                        })
-                except Exception as e:
-                    print(f"[WARN] [Chat History] 读取文件失败 {filename}: {str(e)}")
-                    continue
-        
-        # 按时间戳降序排序（最新的在前）
-        sessions.sort(key=lambda x: x["timestamp"], reverse=True)
-        
-        return {"sessions": sessions}
-    
-    except Exception as e:
-        print(f"[ERROR] [Chat History] 获取列表失败: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"获取对话历史列表失败: {str(e)}")
-
-
-@app.get("/chat-history/{session_id}")
-async def get_chat_history(session_id: str):
-    """获取指定会话的对话历史"""
-    try:
-        chat_history_dir = _get_chat_history_dir()
-        
-        # 清理 session_id 中的特殊字符（与 save 端点保持一致）
-        safe_session_id = re.sub(r'[:/\\*?"<>|\s]', '-', str(session_id))
-        filepath = os.path.join(chat_history_dir, f"{safe_session_id}.json")
-        
-        if not os.path.exists(filepath):
-            raise HTTPException(status_code=404, detail="会话不存在")
-        
-        with open(filepath, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-        
-        return data
-    
-    except HTTPException:
-        raise
-    except Exception as e:
-        print(f"[ERROR] [Chat History] 获取会话失败: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"获取对话历史失败: {str(e)}")
-
-
-@app.delete("/chat-history/{session_id}")
-async def delete_chat_history(session_id: str):
-    """删除指定会话的历史文件"""
-    try:
-        chat_history_dir = _get_chat_history_dir()
-        
-        # 清理 session_id 中的特殊字符（与 save 端点保持一致）
-        safe_session_id = re.sub(r'[:/\\*?"<>|\s]', '-', str(session_id))
-        filepath = os.path.join(chat_history_dir, f"{safe_session_id}.json")
-        
-        deleted_count = 0
-        if os.path.exists(filepath):
-            try:
-                os.remove(filepath)
-                deleted_count = 1
-            except Exception as e:
-                print(f"[WARN] [Chat History] 删除失败 {filepath}: {str(e)}")
-        
-        return {
-            "success": True,
-            "deleted_count": deleted_count,
-            "session_id": session_id
-        }
-    
-    except Exception as e:
-        print(f"[ERROR] [Chat History] 删除会话失败: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"删除对话历史失败: {str(e)}")
+register_chat_routes(
+    app,
+    ChatRouteDeps(
+        resolve_model_id_async=resolve_model_id_async,
+        find_pending_install_context=_find_pending_install_context,
+        resolve_effective_chat_attachments=_resolve_effective_chat_attachments,
+        classify_chat_intent=_classify_chat_intent,
+        install_python_packages=_install_python_packages,
+        verify_installed_packages=_verify_installed_packages,
+        plan_local_system_command=_plan_local_system_command,
+        is_safe_local_command=_is_safe_local_command,
+        get_project_root=_get_project_root,
+        stream_powershell_command=_stream_powershell_command,
+        extract_install_target=_extract_install_target,
+        plan_install_command=_plan_install_command,
+        stream_exec_command=_stream_exec_command,
+        collect_missing_components_for_request=_collect_missing_components_for_request,
+        prepare_chat_messages_with_attachments=_prepare_chat_messages_with_attachments,
+        detect_chat_export_format=_detect_chat_export_format,
+        generate_chat_export_artifact=_generate_chat_export_artifact,
+        format_chat_file_marker=_format_chat_file_marker,
+        stream_chat=stream_chat,
+    ),
+)
+
+
+register_report_organize_routes(
+    app,
+    ReportOrganizeRouteDeps(
+        resolve_model_id_async=resolve_model_id_async,
+        stream_report=stream_report,
+        analyze_and_organize_files=analyze_and_organize_files,
+    ),
+)
+
+
+register_document_ppt_routes(
+    app,
+    DocumentPptRouteDeps(
+        resolve_model_id_async=resolve_model_id_async,
+        stream_document=stream_document,
+        stream_ppt_plan=stream_ppt_plan,
+        stream_ppt_json_from_plan=stream_ppt_json_from_plan,
+        compose_prompt_with_uploaded_files=_compose_prompt_with_uploaded_files,
+        resolve_ppt_plan_context=_resolve_ppt_plan_context,
+        ppt_code_exporter_cls=PPTCodeExporter,
+    ),
+)
+
+
+register_export_routes(
+    app,
+    ExportRouteDeps(
+        export_generator_cls=ExportGenerator,
+        ppt_code_exporter_cls=PPTCodeExporter,
+        render_ppt_from_slide_ir=render_ppt_from_slide_ir,
+        resolve_ppt_plan_context=_resolve_ppt_plan_context,
+    ),
+)
+
+
+register_media_routes(
+    app,
+    MediaRouteDeps(
+        resolve_model_id_async=resolve_model_id_async,
+        expand_media_prompt=expand_media_prompt,
+        generate_media_asset=generate_media_asset,
+        batch_remove_watermarks=batch_remove_watermarks,
+        batch_add_checkin_watermark=batch_add_checkin_watermark,
+        batch_add_custom_watermark=batch_add_custom_watermark,
+        get_batch_watermark_samples=get_batch_watermark_samples,
+        render_batch_watermark_preview=render_batch_watermark_preview,
+        batch_persist_checkin_watermark_exports=batch_persist_checkin_watermark_exports,
+        list_generated_media_library=list_generated_media_library,
+        delete_generated_media_item=delete_generated_media_item,
+        stream_media=stream_media,
+        recognize_photo_roster=lambda **kwargs: recognize_photo_roster(vllm_url=VLLM_URL, **kwargs),
+        export_photo_roster=export_photo_roster,
+        list_installed_fonts=list_installed_fonts,
+    ),
+)
+
+
+register_report_studio_routes(
+    app,
+    ReportStudioRouteDeps(
+        report_studio=REPORT_STUDIO,
+        resolve_model_id_async=resolve_model_id_async,
+    ),
+)
+
+register_data_report_routes(app, DATA_REPORT)
+
+
+register_web_attachment_routes(
+    app,
+    WebAttachmentRouteDeps(
+        fetch_webpage_excerpt=fetch_webpage_excerpt,
+        get_uploads_dir=_get_uploads_dir,
+        safe_filename=_safe_filename,
+        guess_kind=_guess_kind,
+        extract_docx_text_and_images=_extract_docx_text_and_images,
+        extract_office_text=_extract_office_text,
+        extract_pptx_text_and_images=_extract_pptx_text_and_images,
+        extract_xlsx_text=_extract_xlsx_text,
+        extract_txt_text=_extract_txt_text,
+        extract_pdf_text=_extract_pdf_text,
+    ),
+)
+
+
+register_chat_history_routes(
+    app,
+    ChatHistoryRouteDeps(
+        get_chat_history_dir=_get_chat_history_dir,
+    ),
+)
 
 
 register_smart_chat_routes(

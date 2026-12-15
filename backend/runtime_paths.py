@@ -15,8 +15,12 @@ def get_backend_data_root() -> Path:
     custom_root = os.environ.get("WORKSURFACE_DATA_DIR", "").strip()
     if custom_root:
         root = Path(custom_root).expanduser()
-    else:
+    elif getattr(sys, "frozen", False):
         root = get_backend_code_dir()
+    else:
+        # Keep development-time uploads, generated media, and workspaces out of
+        # the tracked backend source tree so the repo stays clean.
+        root = get_backend_code_dir().parent / ".worksurface-data" / "backend"
     root.mkdir(parents=True, exist_ok=True)
     return root
 

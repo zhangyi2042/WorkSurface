@@ -1,0 +1,30 @@
+{
+  "name": "meeting-notes",
+  "description": "把会议记录整理成结构化纪要并生成待办清单",
+  "steps": [
+    {
+      "tool": "todo",
+      "arguments": {
+        "action": "add",
+        "items": ["整理会议要点", "提炼决议与待办", "输出结构化纪要"]
+      }
+    },
+    {
+      "tool": "subagent",
+      "arguments": {
+        "task": "把以下会议记录整理成结构化纪要（会议主题/参会人员/会议要点/决议事项/待办事项），只基于原文，不编造：\n{input}"
+      }
+    },
+    {
+      "tool": "todo",
+      "arguments": {
+        "action": "done",
+        "items": ["整理会议要点", "提炼决议与待办", "输出结构化纪要"]
+      }
+    },
+    {
+      "tool": "notify",
+      "arguments": { "message": "会议纪要已整理完成" }
+    }
+  ]
+}

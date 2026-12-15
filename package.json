@@ -1,6 +1,6 @@
 {
   "name": "WorkSurface",
-  "version": "0.1.9",
+  "version": "0.3.2",
   "main": "electron/main.js",
   "private": true,
   "scripts": {

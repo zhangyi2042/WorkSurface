@@ -549,15 +549,16 @@ class PdfChartExtractor:
                 text = pdf.pages[page_num].extract_text() or ""
                 lines = [line.strip() for line in text.split("\n") if line.strip()]
                 title_keywords = ["单选题", "多选题", "填空题"]
-                for line in lines:
+                for index, line in enumerate(lines):
                     if any(keyword in line for keyword in title_keywords):
-                        clean_title = re.sub(r"\s*/\s*\d+\s*$", "", line.strip()).strip()
+                        merged_title = self._merge_wrapped_title_lines(lines, index)
+                        clean_title = re.sub(r"\s*/\s*\d+\s*$", "", merged_title).strip()
                         if len(clean_title) > 2:
                             title = clean_title
                             break
                 if not title:
                     for line in lines:
-                        if not re.match(r"^\d+$", line) and len(line) > 3:
+                        if not self._is_title_noise_line(line) and len(line) > 3:
                             title = re.sub(r"\s*/\s*\d+\s*$", "", line.strip()).strip()
                             break
         except Exception:
@@ -582,6 +583,31 @@ class PdfChartExtractor:
         except Exception:
             pass
         return ""
+
+    def _merge_wrapped_title_lines(self, lines: list[str], index: int) -> str:
+        parts = [lines[index].strip()]
+        for prev_index in range(index - 1, max(-1, index - 4), -1):
+            previous = lines[prev_index].strip()
+            if self._is_title_noise_line(previous):
+                break
+            parts.insert(0, previous)
+            if re.match(r"^\s*(?:[Qq]\s*)?\d{1,3}\s*[、,，.．:：)\]）】]", previous):
+                break
+        return re.sub(r"\s+", " ", "".join(parts)).strip()
+
+    def _is_title_noise_line(self, line: str) -> bool:
+        value = (line or "").strip()
+        if not value:
+            return True
+        if re.fullmatch(r"[\d\s%./-]+", value):
+            return True
+        if re.match(r"^\d+\s*/\s*\d+$", value):
+            return True
+        if any(keyword in value for keyword in ("序号", "选项", "数量", "占比", "比例", "有效样本", "样本量")):
+            return True
+        if len(value) > 120:
+            return True
+        return False
 
     def _save_extraction_report(self, source_file: str) -> None:
         if not self._output_dir:

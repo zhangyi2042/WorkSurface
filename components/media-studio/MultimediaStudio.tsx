@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import MediaLibraryPanel from "./MediaLibraryPanel";
 import PromptPanel from "./PromptPanel";
 import ResultPreview from "./ResultPreview";
+import WatermarkStudio from "./WatermarkStudio";
 import { deleteMediaLibraryItem, expandPrompt, fetchMediaLibrary, generateImage, resolveMediaUrl } from "./mediaApi";
 import { DEFAULT_RATIO_OPTION, RATIO_OPTIONS } from "./types";
 import { RELEASE_RUNTIME } from "../../lib/releaseManifest";
@@ -62,6 +63,7 @@ export default function MultimediaStudio({
   topP = 0.95,
   maxTokens = 4096,
 }: MultimediaStudioProps) {
+  const [studioKind, setStudioKind] = useState<"ai" | "watermark">("ai");
   const [mode, setMode] = useState<MediaMode>("txt2img");
   const [prompt, setPrompt] = useState("");
   const [negativePrompt, setNegativePrompt] = useState("");
@@ -442,82 +444,118 @@ export default function MultimediaStudio({
     updateStatus("提示词已删除", 100, false);
   };
 
+  const studioKindToggle = (
+    <div className="inline-flex rounded-xl border border-white/10 bg-black/20 p-1 gap-1 w-full">
+      <button
+        type="button"
+        onClick={() => setStudioKind("ai")}
+        className={`flex-1 px-4 py-2 rounded-lg text-sm transition ${
+          studioKind === "ai" ? "ui-badge-accent text-white" : "ui-text-dim hover:bg-white/5"
+        }`}
+      >
+        AI 生成
+      </button>
+      <button
+        type="button"
+        onClick={() => setStudioKind("watermark")}
+        className={`flex-1 px-4 py-2 rounded-lg text-sm transition ${
+          studioKind === "watermark" ? "ui-badge-accent text-white" : "ui-text-dim hover:bg-white/5"
+        }`}
+      >
+        水印处理
+      </button>
+    </div>
+  );
+
   return (
     <>
-      <div className="media-studio-root w-full h-full flex gap-4 p-4 overflow-hidden">
-        <MediaLibraryPanel
-          API_BASE={API_BASE}
-          collapsed={collapsed}
-          items={libraryItems}
-          selectedFilename={selectedFilename}
-          onSelect={(item) => {
-            setSelectedFilename(item.filename);
-            setResult(null);
-            setError("");
-          }}
-          onOpenOriginal={(item) => openOriginalPreview(item)}
-          onDelete={handleDeleteLibraryItem}
-        />
+      <div className="w-full h-full flex flex-col overflow-hidden">
+        {studioKind === "watermark" ? (
+          <WatermarkStudio
+            API_BASE={API_BASE}
+            collapsed={collapsed}
+            comfyuiUrl={comfyuiBaseUrl}
+            onStatusUpdate={onStatusUpdate}
+            headerControls={studioKindToggle}
+          />
+        ) : (
+          <div className="media-studio-root w-full h-full flex gap-4 p-4 overflow-hidden">
+            <MediaLibraryPanel
+              API_BASE={API_BASE}
+              collapsed={collapsed}
+              items={libraryItems}
+              selectedFilename={selectedFilename}
+              headerControls={studioKindToggle}
+              onSelect={(item) => {
+                setSelectedFilename(item.filename);
+                setResult(null);
+                setError("");
+              }}
+              onOpenOriginal={(item) => openOriginalPreview(item)}
+              onDelete={handleDeleteLibraryItem}
+            />
 
-        <PromptPanel
-          mode={mode}
-          prompt={prompt}
-          negativePrompt={negativePrompt}
-          width={width}
-          height={height}
-          mediaPath={mediaPath}
-          sourceImages={sourceImages}
-          isGenerating={isGenerating}
-          isExpanding={isExpanding}
-          onModeChange={(nextMode) => {
-            setMode(nextMode);
-            setError("");
-          }}
-          onPromptChange={setPrompt}
-          onNegativePromptChange={setNegativePrompt}
-          onWidthChange={setWidth}
-          onHeightChange={setHeight}
-          onSourceImagesChange={(files) => {
-            setSourceImages((current) => {
-              const next = [...current];
-              files.forEach((file) => {
-                if (next.length >= 3) {
-                  return;
-                }
-                const exists = next.some(
-                  (item) =>
-                    item.name === file.name &&
-                    item.size === file.size &&
-                    item.lastModified === file.lastModified
-                );
-                if (!exists) {
-                  next.push(file);
-                }
-              });
-              return next;
-            });
-          }}
-          onRemoveSourceImage={(index) => {
-            setSourceImages((current) => current.filter((_, currentIndex) => currentIndex !== index));
-          }}
-          promptPresets={promptPresets}
-          selectedPresetId={selectedPresetId}
-          onSelectedPresetChange={setSelectedPresetId}
-          onCreatePromptPreset={handleCreatePromptPreset}
-          onUpdatePromptPreset={handleUpdatePromptPreset}
-          onApplyPromptToInputs={handleApplyPromptToInputs}
-          onDeletePromptPreset={() => handleDeletePromptPreset(selectedPresetId)}
-          onExpandPrompt={handleExpandPrompt}
-          onGenerate={handleGenerate}
-        />
+            <PromptPanel
+              mode={mode}
+              prompt={prompt}
+              negativePrompt={negativePrompt}
+              width={width}
+              height={height}
+              mediaPath={mediaPath}
+              sourceImages={sourceImages}
+              isGenerating={isGenerating}
+              isExpanding={isExpanding}
+              onModeChange={(nextMode) => {
+                setMode(nextMode);
+                setError("");
+              }}
+              onPromptChange={setPrompt}
+              onNegativePromptChange={setNegativePrompt}
+              onWidthChange={setWidth}
+              onHeightChange={setHeight}
+              onSourceImagesChange={(files) => {
+                setSourceImages((current) => {
+                  const next = [...current];
+                  files.forEach((file) => {
+                    if (next.length >= 3) {
+                      return;
+                    }
+                    const exists = next.some(
+                      (item) =>
+                        item.name === file.name &&
+                        item.size === file.size &&
+                        item.lastModified === file.lastModified
+                    );
+                    if (!exists) {
+                      next.push(file);
+                    }
+                  });
+                  return next;
+                });
+              }}
+              onRemoveSourceImage={(index) => {
+                setSourceImages((current) => current.filter((_, currentIndex) => currentIndex !== index));
+              }}
+              promptPresets={promptPresets}
+              selectedPresetId={selectedPresetId}
+              onSelectedPresetChange={setSelectedPresetId}
+              onCreatePromptPreset={handleCreatePromptPreset}
+              onUpdatePromptPreset={handleUpdatePromptPreset}
+              onApplyPromptToInputs={handleApplyPromptToInputs}
+              onDeletePromptPreset={() => handleDeletePromptPreset(selectedPresetId)}
+              onExpandPrompt={handleExpandPrompt}
+              onGenerate={handleGenerate}
+            />
 
-        <ResultPreview
-          API_BASE={API_BASE}
-          result={previewItem}
-          isGenerating={isGenerating}
-          error={error}
-          onOpenOriginal={() => openOriginalPreview()}
-        />
+            <ResultPreview
+              API_BASE={API_BASE}
+              result={previewItem}
+              isGenerating={isGenerating}
+              error={error}
+              onOpenOriginal={() => openOriginalPreview()}
+            />
+          </div>
+        )}
       </div>
       {previewImage?.url && (
         <div

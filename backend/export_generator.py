@@ -7,7 +7,7 @@ from datetime import datetime
 
 # Word 文档
 from docx import Document as DocxDocument
-from docx.shared import Pt, RGBColor
+from docx.shared import Inches as DocxInches, Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 
 # PPT 演示文稿
@@ -19,14 +19,16 @@ from pptx.enum.text import PP_ALIGN
 
 # Excel 表格
 from openpyxl import Workbook
+from openpyxl.chart import AreaChart, BarChart, DoughnutChart, LineChart, PieChart, RadarChart, Reference
 from openpyxl.styles import Font, Alignment, PatternFill
 
 # PDF 报告
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image as RLImage
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import inch
+from PIL import Image as PilImage, ImageDraw, ImageFont
 
 EXPORT_FONT_NAME = "Microsoft YaHei"
 
@@ -81,10 +83,872 @@ class ExportGenerator:
         "note": "备注",
     }
 
+    NON_CONTENT_KEYS = {"visuals", "charts", "tables", "data_sources", "sources"}
+    VISUAL_TYPE_ALIASES = {
+        "pie": "pie",
+        "pie_chart": "pie",
+        "bar": "bar",
+        "bar_chart": "bar",
+        "column": "bar",
+        "column_chart": "bar",
+        "vertical_bar": "bar",
+        "horizontal_bar": "horizontal_bar",
+        "barh": "horizontal_bar",
+        "horizontal_bar_chart": "horizontal_bar",
+        "line": "line",
+        "line_chart": "line",
+        "trend": "line",
+        "trend_chart": "line",
+        "area": "area",
+        "area_chart": "area",
+        "doughnut": "doughnut",
+        "donut": "doughnut",
+        "doughnut_chart": "doughnut",
+        "donut_chart": "doughnut",
+        "ring": "doughnut",
+        "ring_chart": "doughnut",
+        "stacked_bar": "stacked_bar",
+        "stacked_bar_chart": "stacked_bar",
+        "stacked_column": "stacked_bar",
+        "stacked": "stacked_bar",
+        "radar": "radar",
+        "radar_chart": "radar",
+        "spider": "radar",
+        "spider_chart": "radar",
+        "funnel": "funnel",
+        "funnel_chart": "funnel",
+        "table": "table",
+        "grid": "table",
+    }
+    CHART_PALETTE = [
+        "#2563EB",
+        "#14B8A6",
+        "#F59E0B",
+        "#EF4444",
+        "#8B5CF6",
+        "#06B6D4",
+        "#84CC16",
+        "#F97316",
+    ]
+    MATCH_STOPWORDS = {
+        "数据", "图表", "表格", "分析", "报告", "情况", "内容", "章节", "部分", "本节",
+        "相关", "统计", "公开", "最新", "真实", "市场", "环境", "行业", "结构", "变化",
+        "说明", "概述", "总结", "河南省", "河南", "图", "表", "the", "and", "for",
+        "with", "data", "chart", "charts", "table", "tables", "report", "analysis",
+    }
+
     def __init__(self, data: Dict[str, Any], doc_type: str = "meeting"):
         self.data = data
         self.doc_type = doc_type
         self.title = data.get("title", "智能文档")
+
+    def _escape_pdf_text(self, value: Any) -> str:
+        return str(value or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    def _coerce_float(self, value: Any) -> Optional[float]:
+        if isinstance(value, bool) or value is None:
+            return None
+        if isinstance(value, (int, float)):
+            return float(value)
+        text = str(value).strip()
+        if not text:
+            return None
+        normalized = text.replace(",", "").replace("，", "").replace("%", "").strip()
+        match = re.search(r"-?\d+(?:\.\d+)?", normalized)
+        if not match:
+            return None
+        try:
+            return float(match.group(0))
+        except ValueError:
+            return None
+
+    def _load_chart_font(self, size: int, *, bold: bool = False) -> Any:
+        font_candidates = [
+            "C:/Windows/Fonts/msyhbd.ttc" if bold else "C:/Windows/Fonts/msyh.ttc",
+            "C:/Windows/Fonts/simhei.ttf" if bold else "C:/Windows/Fonts/simsun.ttc",
+            "C:/Windows/Fonts/arial.ttf",
+        ]
+        for candidate in font_candidates:
+            if not candidate:
+                continue
+            try:
+                return ImageFont.truetype(candidate, size=size)
+            except Exception:
+                continue
+        return ImageFont.load_default()
+
+    def _hex_to_rgb_tuple(self, value: str, default: tuple[int, int, int] = (37, 99, 235)) -> tuple[int, int, int]:
+        normalized = str(value or "").strip().lstrip("#")
+        if len(normalized) != 6 or not re.fullmatch(r"[0-9a-fA-F]{6}", normalized):
+            return default
+        return tuple(int(normalized[index:index + 2], 16) for index in (0, 2, 4))
+
+    def _wrap_chart_text(self, text: Any, limit: int = 16) -> str:
+        raw = str(text or "").strip()
+        if len(raw) <= limit:
+            return raw
+        chunks = [raw[index:index + limit] for index in range(0, len(raw), limit)]
+        return "\n".join(chunks[:3])
+
+    def _normalize_table_rows(self, rows: Any, columns: list[str]) -> list[list[str]]:
+        normalized_rows: list[list[str]] = []
+        if not isinstance(rows, list):
+            return normalized_rows
+        for row in rows:
+            if isinstance(row, dict):
+                ordered = [self._scalar_to_text(row.get(column, "")) for column in columns] if columns else [
+                    self._scalar_to_text(value) for value in row.values()
+                ]
+                normalized_rows.append(ordered)
+            elif isinstance(row, list):
+                normalized_rows.append([self._scalar_to_text(value) for value in row])
+            else:
+                normalized_rows.append([self._scalar_to_text(row)])
+        return normalized_rows
+
+    def _normalize_visual_item(self, item: Any, *, fallback_type: str | None = None) -> dict[str, Any] | None:
+        if not isinstance(item, dict):
+            return None
+
+        raw_type = str(item.get("type") or item.get("chart_type") or item.get("kind") or fallback_type or "").strip().lower()
+        visual_type = self.VISUAL_TYPE_ALIASES.get(raw_type, fallback_type or "")
+        if not visual_type and item.get("columns") and item.get("rows"):
+            visual_type = "table"
+        if visual_type not in {"pie", "bar", "horizontal_bar", "line", "area", "doughnut", "stacked_bar", "radar", "funnel", "table"}:
+            return None
+
+        normalized = {
+            "type": visual_type,
+            "title": str(item.get("title") or item.get("heading") or item.get("name") or "数据图表").strip(),
+            "source": str(item.get("source") or item.get("data_source") or item.get("publisher") or "").strip(),
+            "description": str(item.get("description") or item.get("insight") or item.get("summary") or "").strip(),
+            "unit": str(item.get("unit") or item.get("value_unit") or "").strip(),
+        }
+
+        if visual_type == "table":
+            columns = item.get("columns") or item.get("headers") or []
+            if not isinstance(columns, list):
+                columns = []
+            columns = [str(column or "").strip() for column in columns if str(column or "").strip()]
+            rows = self._normalize_table_rows(item.get("rows") or [], columns)
+            if not columns and rows:
+                columns = [f"列{index + 1}" for index in range(max(len(row) for row in rows))]
+                rows = [row + [""] * (len(columns) - len(row)) for row in rows]
+            normalized["columns"] = columns
+            normalized["rows"] = rows
+            return normalized if columns and rows else None
+
+        labels = item.get("labels") or item.get("categories") or item.get("x_labels") or []
+        if not isinstance(labels, list):
+            labels = []
+        label_texts = [str(label or "").strip() for label in labels if str(label or "").strip()]
+
+        raw_values = item.get("values")
+        series_input = item.get("series")
+        series: list[dict[str, Any]] = []
+
+        if isinstance(series_input, list) and series_input:
+            for index, series_item in enumerate(series_input):
+                if not isinstance(series_item, dict):
+                    continue
+                series_name = str(series_item.get("name") or series_item.get("label") or f"系列{index + 1}").strip()
+                raw_data = series_item.get("data") or series_item.get("values") or []
+                if not isinstance(raw_data, list):
+                    continue
+                numeric_values = [self._coerce_float(value) for value in raw_data]
+                if any(value is None for value in numeric_values):
+                    continue
+                series.append({"name": series_name, "values": [float(value) for value in numeric_values]})
+        elif isinstance(raw_values, list):
+            numeric_values = [self._coerce_float(value) for value in raw_values]
+            if all(value is not None for value in numeric_values) and numeric_values:
+                series.append({"name": str(item.get("series_name") or item.get("metric") or "数值").strip() or "数值", "values": [float(value) for value in numeric_values]})
+
+        if not series:
+            return None
+
+        target_len = len(series[0]["values"])
+        if not label_texts:
+            label_texts = [f"项目{index + 1}" for index in range(target_len)]
+        if len(label_texts) != target_len:
+            min_len = min(len(label_texts), target_len)
+            label_texts = label_texts[:min_len]
+            series = [
+                {"name": series_item["name"], "values": series_item["values"][:min_len]}
+                for series_item in series
+            ]
+        if len(label_texts) < 1:
+            return None
+
+        normalized["labels"] = label_texts
+        normalized["series"] = series
+        normalized["values"] = series[0]["values"]
+        return normalized
+
+    def _collect_visuals(self, payload: Dict[str, Any] | None = None) -> list[dict[str, Any]]:
+        source = payload or self.data
+        if not isinstance(source, dict):
+            return []
+        visuals: list[dict[str, Any]] = []
+        visual_groups = (
+            ("visuals", None),
+            ("charts", None),
+            ("tables", "table"),
+        )
+        for key, fallback_type in visual_groups:
+            raw_items = source.get(key)
+            if not isinstance(raw_items, list):
+                continue
+            for item in raw_items:
+                normalized = self._normalize_visual_item(item, fallback_type=fallback_type)
+                if normalized:
+                    visuals.append(normalized)
+        return visuals
+
+    def _collect_data_sources(self, payload: Dict[str, Any] | None = None) -> list[dict[str, str]]:
+        source = payload or self.data
+        if not isinstance(source, dict):
+            return []
+        raw_items = source.get("data_sources") or source.get("sources") or []
+        if not isinstance(raw_items, list):
+            return []
+        results: list[dict[str, str]] = []
+        for item in raw_items:
+            if isinstance(item, str):
+                text = item.strip()
+                if text:
+                    results.append({"name": text, "publisher": "", "date": "", "url": "", "note": ""})
+                continue
+            if not isinstance(item, dict):
+                continue
+            normalized = {
+                "name": str(item.get("name") or item.get("title") or item.get("source") or "").strip(),
+                "publisher": str(item.get("publisher") or item.get("organization") or "").strip(),
+                "date": str(item.get("date") or item.get("published_at") or "").strip(),
+                "url": str(item.get("url") or item.get("link") or "").strip(),
+                "note": str(item.get("note") or item.get("summary") or "").strip(),
+            }
+            if normalized["name"] or normalized["url"]:
+                results.append(normalized)
+        return results
+
+    def _normalize_match_text(self, value: Any) -> str:
+        return re.sub(r"\s+", " ", str(value or "").strip().lower())
+
+    def _tokenize_match_text(self, value: Any) -> set[str]:
+        text = self._normalize_match_text(value)
+        if not text:
+            return set()
+
+        tokens: set[str] = set()
+        for word in re.findall(r"[a-z0-9]{2,}", text):
+            if word not in self.MATCH_STOPWORDS:
+                tokens.add(word)
+
+        for chunk in re.findall(r"[\u4e00-\u9fff]{2,}", text):
+            chunk = chunk.strip()
+            if len(chunk) <= 4:
+                candidates = {chunk}
+            else:
+                candidates = set()
+                for size in range(2, min(6, len(chunk)) + 1):
+                    for index in range(0, len(chunk) - size + 1):
+                        candidates.add(chunk[index:index + size])
+            for candidate in candidates:
+                if candidate and candidate not in self.MATCH_STOPWORDS:
+                    tokens.add(candidate)
+        return tokens
+
+    def _context_to_match_text(self, *parts: Any) -> str:
+        collected: list[str] = []
+        for part in parts:
+            if part in (None, "", [], {}):
+                continue
+            if isinstance(part, str):
+                collected.append(part)
+            else:
+                collected.extend(line.lstrip() for line in self._flatten_value_lines(part))
+        return "\n".join(text for text in collected if text).strip()
+
+    def _visual_to_match_text(self, visual: dict[str, Any]) -> str:
+        parts: list[str] = [
+            str(visual.get("title") or ""),
+            str(visual.get("source") or ""),
+            str(visual.get("description") or ""),
+            str(visual.get("unit") or ""),
+        ]
+        parts.extend(str(label or "") for label in (visual.get("labels") or [])[:12])
+        parts.extend(str(column or "") for column in (visual.get("columns") or [])[:12])
+        for row in (visual.get("rows") or [])[:4]:
+            if isinstance(row, list):
+                parts.extend(str(value or "") for value in row[:6])
+        return "\n".join(part for part in parts if part).strip()
+
+    def _score_visual_match(self, visual: dict[str, Any], context_text: str) -> int:
+        normalized_context = self._normalize_match_text(context_text)
+        if not normalized_context:
+            return 0
+
+        # 显式位置钉选：visual 带 section 字段时，只落位到标题/上下文包含该值的章节
+        section_pin = str(
+            visual.get("section") or visual.get("target_section") or visual.get("placement") or ""
+        ).strip()
+        normalized_pin = self._normalize_match_text(section_pin)
+        if normalized_pin:
+            if len(normalized_pin) >= 2 and normalized_pin in normalized_context:
+                return 100
+            return 0
+
+        title = str(visual.get("title") or "").strip()
+        normalized_title = self._normalize_match_text(title)
+        visual_text = self._visual_to_match_text(visual)
+        title_tokens = self._tokenize_match_text(title)
+        visual_tokens = self._tokenize_match_text(visual_text)
+        context_tokens = self._tokenize_match_text(context_text)
+        if not context_tokens or not visual_tokens:
+            return 0
+
+        score = 0
+        if normalized_title and len(normalized_title) >= 4 and normalized_title in normalized_context:
+            score += 12
+        if normalized_title and len(normalized_context) >= 4 and normalized_context in normalized_title:
+            score += 8
+
+        title_overlap = title_tokens & context_tokens
+        body_overlap = (visual_tokens - title_tokens) & context_tokens
+        score += sum(4 if len(token) >= 4 else 3 for token in title_overlap)
+        score += sum(2 if len(token) >= 4 else 1 for token in body_overlap)
+        return score
+
+    def _consume_matching_visuals(self, visual_pool: list[dict[str, Any]] | None, *context_parts: Any) -> list[dict[str, Any]]:
+        if not visual_pool:
+            return []
+
+        context_text = self._context_to_match_text(*context_parts)
+        if not context_text:
+            return []
+
+        scored = [
+            (index, self._score_visual_match(visual, context_text), visual)
+            for index, visual in enumerate(visual_pool)
+        ]
+        matched = [
+            (index, score, visual)
+            for index, score, visual in scored
+            if score >= 4
+        ]
+        if not matched:
+            return []
+
+        matched.sort(key=lambda item: (-item[1], item[0]))
+        best_score = matched[0][1]
+        cutoff_score = max(4, best_score - 2)
+        selected_indexes = {
+            index
+            for index, score, _ in matched[:4]
+            if score >= cutoff_score
+        }
+        selected_visuals = [visual for index, visual in enumerate(visual_pool) if index in selected_indexes]
+        visual_pool[:] = [visual for index, visual in enumerate(visual_pool) if index not in selected_indexes]
+        return selected_visuals
+
+    def _measure_text(self, draw: Any, text: str, font: Any) -> tuple[int, int]:
+        bbox = draw.multiline_textbbox((0, 0), text or "", font=font, spacing=4)
+        return bbox[2] - bbox[0], bbox[3] - bbox[1]
+
+    def _render_chart_image(self, visual: dict[str, Any]) -> bytes | None:
+        if visual.get("type") not in {"pie", "bar", "horizontal_bar", "line", "area", "doughnut", "stacked_bar", "radar", "funnel"}:
+            return None
+
+        width, height = 1200, 720
+        image = PilImage.new("RGB", (width, height), (255, 255, 255))
+        draw = ImageDraw.Draw(image)
+        title_font = self._load_chart_font(34, bold=True)
+        label_font = self._load_chart_font(22)
+        small_font = self._load_chart_font(18)
+        muted = (71, 85, 105)
+        axis = (148, 163, 184)
+
+        title = str(visual.get("title") or "数据图表").strip()
+        source = str(visual.get("source") or "").strip()
+        description = str(visual.get("description") or "").strip()
+        unit = str(visual.get("unit") or "").strip()
+        labels = visual.get("labels") or []
+        series = visual.get("series") or []
+        if not labels or not series:
+            return None
+
+        draw.text((60, 36), title, fill=(15, 23, 42), font=title_font)
+        if description:
+            draw.text((60, 84), self._wrap_chart_text(description, 42), fill=muted, font=small_font)
+
+        palette = [self._hex_to_rgb_tuple(color) for color in self.CHART_PALETTE]
+
+        if visual["type"] in {"pie", "doughnut"}:
+            values = series[0]["values"]
+            total = sum(value for value in values if value is not None)
+            if total <= 0:
+                return None
+            chart_box = (80, 150, 580, 650)
+            start_angle = -90.0
+            for index, value in enumerate(values):
+                extent = 360.0 * (float(value) / total)
+                draw.pieslice(chart_box, start=start_angle, end=start_angle + extent, fill=palette[index % len(palette)], outline=(255, 255, 255), width=3)
+                start_angle += extent
+            if visual["type"] == "doughnut":
+                # 环形图：中心挖空并显示总计
+                cx = (chart_box[0] + chart_box[2]) / 2
+                cy = (chart_box[1] + chart_box[3]) / 2
+                inner_r = (chart_box[2] - chart_box[0]) * 0.28
+                draw.ellipse((cx - inner_r, cy - inner_r, cx + inner_r, cy + inner_r), fill=(255, 255, 255))
+                total_text = f"{total:.2f}{unit}" if unit else f"{total:.2f}"
+                tw, th = self._measure_text(draw, "总计", small_font)
+                draw.text((cx - tw / 2, cy - th - 6), "总计", fill=muted, font=small_font)
+                tw, th = self._measure_text(draw, total_text, label_font)
+                draw.text((cx - tw / 2, cy - 2), total_text, fill=(15, 23, 42), font=label_font)
+            legend_x, legend_y = 660, 180
+            for index, label in enumerate(labels):
+                value = float(values[index])
+                pct = 0 if total == 0 else value / total * 100
+                y = legend_y + index * 56
+                draw.rounded_rectangle((legend_x, y, legend_x + 26, y + 26), radius=6, fill=palette[index % len(palette)])
+                legend_text = f"{label}  {value:.2f}{unit} ({pct:.1f}%)" if unit else f"{label}  {value:.2f} ({pct:.1f}%)"
+                draw.multiline_text((legend_x + 42, y - 2), self._wrap_chart_text(legend_text, 28), fill=(30, 41, 59), font=label_font, spacing=4)
+        elif visual["type"] == "funnel":
+            values = [float(value) for value in series[0]["values"]]
+            max_value = max(values)
+            if max_value <= 0:
+                return None
+            top, bottom = 150, 650
+            center_x, max_width = 620, 620
+            group_count = len(labels)
+            row_height = (bottom - top) / max(group_count, 1)
+            bar_height = min(64, row_height * 0.62)
+            for index, label in enumerate(labels):
+                value = values[index]
+                bar_width = max(40, (value / max_value) * max_width)
+                y0 = top + index * row_height + (row_height - bar_height) / 2
+                x0 = center_x - bar_width / 2
+                color = palette[index % len(palette)]
+                draw.rounded_rectangle((x0, y0, x0 + bar_width, y0 + bar_height), radius=10, fill=color)
+                # 左侧层级标签
+                label_text = self._wrap_chart_text(label, 10)
+                tw, th = self._measure_text(draw, label_text, small_font)
+                draw.multiline_text((60, y0 + bar_height / 2 - th / 2), label_text, fill=(30, 41, 59), font=small_font, spacing=3)
+                # 条形内显示数值（空间足够时），否则放右侧
+                pct = value / values[0] * 100 if values[0] else 0
+                value_text = f"{value:.2f}{unit} ({pct:.1f}%)" if unit else f"{value:.2f} ({pct:.1f}%)"
+                tw, th = self._measure_text(draw, value_text, small_font)
+                if bar_width >= tw + 40:
+                    draw.text((center_x - tw / 2, y0 + bar_height / 2 - th / 2), value_text, fill=(255, 255, 255), font=small_font)
+                else:
+                    draw.text((x0 + bar_width + 16, y0 + bar_height / 2 - th / 2), value_text, fill=muted, font=small_font)
+                # 相邻层级转化率
+                if index > 0 and values[index - 1] > 0:
+                    rate = value / values[index - 1] * 100
+                    draw.text((center_x + max_width / 2 + 24, y0 + bar_height / 2 - 10), f"转化率 {rate:.1f}%", fill=muted, font=small_font)
+        elif visual["type"] == "radar":
+            import math
+
+            group_count = len(labels)
+            if group_count < 3:
+                return None
+            max_value = max(max(float(value) for value in series_item["values"]) for series_item in series)
+            if max_value <= 0:
+                return None
+            cx, cy, radius = 400, 410, 210
+
+            def _radar_point(axis_index: int, ratio: float) -> tuple[float, float]:
+                angle = math.radians(-90 + axis_index * 360 / group_count)
+                return (cx + radius * ratio * math.cos(angle), cy + radius * ratio * math.sin(angle))
+
+            # 同心网格 + 辐条
+            for ring in range(1, 5):
+                ring_points = [_radar_point(axis_index, ring / 4) for axis_index in range(group_count)]
+                draw.polygon(ring_points, outline=(226, 232, 240))
+            for axis_index in range(group_count):
+                draw.line((cx, cy, *_radar_point(axis_index, 1.0)), fill=(203, 213, 225), width=1)
+                lx, ly = _radar_point(axis_index, 1.22)
+                label_text = self._wrap_chart_text(labels[axis_index], 6)
+                tw, th = self._measure_text(draw, label_text, small_font)
+                draw.multiline_text((lx - tw / 2, ly - th / 2), label_text, fill=(30, 41, 59), font=small_font, spacing=3, align="center")
+            # 各系列多边形（浅色填充 + 实线描边 + 顶点标记）
+            for series_index, series_item in enumerate(series):
+                color = palette[series_index % len(palette)]
+                light_color = tuple(int(channel + (255 - channel) * 0.78) for channel in color)
+                points = [
+                    _radar_point(axis_index, float(series_item["values"][axis_index]) / max_value)
+                    for axis_index in range(group_count)
+                ]
+                draw.polygon(points, fill=light_color)
+                draw.line(points + [points[0]], fill=color, width=4, joint="curve")
+                for px, py in points:
+                    draw.ellipse((px - 6, py - 6, px + 6, py + 6), fill=color, outline=(255, 255, 255), width=2)
+            # 右侧图例
+            legend_x, legend_y = 760, 200
+            for series_index, series_item in enumerate(series):
+                y = legend_y + series_index * 52
+                draw.rounded_rectangle((legend_x, y, legend_x + 26, y + 26), radius=6, fill=palette[series_index % len(palette)])
+                legend_name = str(series_item.get("name") or f"系列{series_index + 1}")
+                draw.multiline_text((legend_x + 40, y - 2), self._wrap_chart_text(legend_name, 16), fill=(30, 41, 59), font=label_font, spacing=4)
+        else:
+            top, bottom = 180, 590
+            left, right = (140, 980) if visual["type"] in {"bar", "line", "area", "stacked_bar"} else (280, 1030)
+            if visual["type"] == "stacked_bar":
+                # 堆叠图的纵轴上限取各组系列值之和的最大值
+                max_value = max(
+                    sum(float(series_item["values"][group_index]) for series_item in series)
+                    for group_index in range(len(labels))
+                )
+            else:
+                max_value = max(max(float(value) for value in series_item["values"]) for series_item in series)
+            if max_value <= 0:
+                return None
+            draw.line((left, top, left, bottom), fill=axis, width=3)
+            draw.line((left, bottom, right, bottom), fill=axis, width=3)
+
+            for step in range(1, 6):
+                if visual["type"] in {"bar", "line", "area", "stacked_bar"}:
+                    y = bottom - (bottom - top) * step / 5
+                    draw.line((left, y, right, y), fill=(226, 232, 240), width=1)
+                    grid_value = max_value * step / 5
+                    draw.text((70, y - 12), f"{grid_value:.0f}{unit}", fill=muted, font=small_font)
+                else:
+                    x = left + (right - left) * step / 5
+                    draw.line((x, top, x, bottom), fill=(226, 232, 240), width=1)
+                    grid_value = max_value * step / 5
+                    draw.text((x - 20, bottom + 18), f"{grid_value:.0f}{unit}", fill=muted, font=small_font)
+
+            group_count = len(labels)
+            series_count = len(series)
+            if visual["type"] in {"line", "area"}:
+                step_x = (right - left) / max(group_count - 1, 1) if group_count > 1 else 0
+                point_xs = [
+                    (left + step_x * index) if group_count > 1 else (left + right) / 2
+                    for index in range(group_count)
+                ]
+                for group_index, label in enumerate(labels):
+                    label_text = self._wrap_chart_text(label, 8)
+                    tw, th = self._measure_text(draw, label_text, small_font)
+                    draw.multiline_text((point_xs[group_index] - tw / 2, bottom + 26), label_text, fill=(30, 41, 59), font=small_font, spacing=3, align="center")
+                for series_index, series_item in enumerate(series):
+                    color = palette[series_index % len(palette)]
+                    points = [
+                        (point_xs[group_index], bottom - (float(series_item["values"][group_index]) / max_value) * (bottom - top - 24))
+                        for group_index in range(group_count)
+                    ]
+                    if visual["type"] == "area" and len(points) > 1:
+                        # 面积图：折线下方填充浅色区域
+                        light_color = tuple(int(channel + (255 - channel) * 0.78) for channel in color)
+                        fill_polygon = [(points[0][0], bottom)] + points + [(points[-1][0], bottom)]
+                        draw.polygon(fill_polygon, fill=light_color)
+                    if len(points) > 1:
+                        draw.line(points, fill=color, width=4, joint="curve")
+                    for group_index, (px, py) in enumerate(points):
+                        draw.ellipse((px - 7, py - 7, px + 7, py + 7), fill=color, outline=(255, 255, 255), width=2)
+                        if series_count == 1:
+                            value = float(series_item["values"][group_index])
+                            value_text = f"{value:.2f}{unit}" if unit else f"{value:.2f}"
+                            tw, th = self._measure_text(draw, value_text, small_font)
+                            draw.text((px - tw / 2, py - 30), value_text, fill=muted, font=small_font)
+            elif visual["type"] == "stacked_bar":
+                group_width = (right - left) / max(group_count, 1)
+                bar_width = max(28, min(88, group_width * 0.5))
+                for group_index, label in enumerate(labels):
+                    base_x = left + group_width * group_index + (group_width - bar_width) / 2
+                    current_bottom = float(bottom)
+                    for series_index, series_item in enumerate(series):
+                        value = float(series_item["values"][group_index])
+                        segment_height = (value / max_value) * (bottom - top - 24)
+                        y0 = current_bottom - segment_height
+                        draw.rectangle((base_x, y0, base_x + bar_width, current_bottom), fill=palette[series_index % len(palette)])
+                        current_bottom = y0
+                    group_total = sum(float(series_item["values"][group_index]) for series_item in series)
+                    total_text = f"{group_total:.2f}{unit}" if unit else f"{group_total:.2f}"
+                    tw, th = self._measure_text(draw, total_text, small_font)
+                    draw.text((base_x + bar_width / 2 - tw / 2, current_bottom - 28), total_text, fill=muted, font=small_font)
+                    label_text = self._wrap_chart_text(label, 6)
+                    tw, th = self._measure_text(draw, label_text, small_font)
+                    draw.multiline_text((base_x + bar_width / 2 - tw / 2, bottom + 26), label_text, fill=(30, 41, 59), font=small_font, spacing=3, align="center")
+            elif visual["type"] == "bar":
+                group_width = (right - left) / max(group_count, 1)
+                bar_width = max(24, min(72, group_width / max(series_count + 1, 2)))
+                for group_index, label in enumerate(labels):
+                    base_x = left + group_width * group_index + group_width * 0.18
+                    for series_index, series_item in enumerate(series):
+                        value = float(series_item["values"][group_index])
+                        bar_height = (value / max_value) * (bottom - top - 24)
+                        x0 = base_x + series_index * (bar_width + 10)
+                        y0 = bottom - bar_height
+                        x1 = x0 + bar_width
+                        draw.rounded_rectangle((x0, y0, x1, bottom), radius=10, fill=palette[series_index % len(palette)])
+                    label_text = self._wrap_chart_text(label, 6)
+                    tw, th = self._measure_text(draw, label_text, small_font)
+                    draw.multiline_text((base_x, bottom + 26), label_text, fill=(30, 41, 59), font=small_font, spacing=3, align="center")
+            else:
+                row_height = (bottom - top) / max(group_count, 1)
+                bar_height = min(40, row_height * 0.52 / max(series_count, 1))
+                for group_index, label in enumerate(labels):
+                    base_y = top + group_index * row_height + row_height * 0.22
+                    label_text = self._wrap_chart_text(label, 10)
+                    tw, th = self._measure_text(draw, label_text, small_font)
+                    draw.multiline_text((40, base_y + 4), label_text, fill=(30, 41, 59), font=small_font, spacing=3)
+                    for series_index, series_item in enumerate(series):
+                        value = float(series_item["values"][group_index])
+                        bar_length = (value / max_value) * (right - left - 20)
+                        y0 = base_y + series_index * (bar_height + 8)
+                        y1 = y0 + bar_height
+                        draw.rounded_rectangle((left, y0, left + bar_length, y1), radius=10, fill=palette[series_index % len(palette)])
+                        value_text = f"{value:.2f}{unit}" if unit else f"{value:.2f}"
+                        draw.text((left + bar_length + 10, y0 + 4), value_text, fill=muted, font=small_font)
+
+            if len(series) > 1:
+                legend_y = 110
+                for index, series_item in enumerate(series):
+                    x = 760 + index * 150
+                    draw.rounded_rectangle((x, legend_y, x + 24, legend_y + 24), radius=6, fill=palette[index % len(palette)])
+                    draw.text((x + 34, legend_y - 1), str(series_item["name"]), fill=(30, 41, 59), font=small_font)
+
+        if source:
+            draw.text((60, height - 50), f"数据来源：{source}", fill=muted, font=small_font)
+
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        return buffer.getvalue()
+
+    def _append_visuals_to_word(self, doc: DocxDocument, visuals: list[dict[str, Any]], *, heading: str | None = "数据图表", level: int = 1) -> None:
+        if not visuals:
+            return
+        # heading 为 None 时不加分组小标题：逐章节插入的图表自带标题，避免"第X章…图表"这类冗余标题
+        if heading:
+            doc.add_heading(heading, level=level)
+        for visual in visuals:
+            doc.add_paragraph(str(visual.get("title") or "数据图表"), style="Intense Quote")
+            if visual.get("type") == "table":
+                columns = visual.get("columns") or []
+                rows = visual.get("rows") or []
+                if columns and rows:
+                    table = doc.add_table(rows=1, cols=len(columns))
+                    table.style = "Table Grid"
+                    header_cells = table.rows[0].cells
+                    for index, column in enumerate(columns):
+                        header_cells[index].text = str(column)
+                    for row in rows:
+                        cells = table.add_row().cells
+                        for index, value in enumerate(row[: len(columns)]):
+                            cells[index].text = str(value)
+            else:
+                image_bytes = self._render_chart_image(visual)
+                if image_bytes:
+                    paragraph = doc.add_paragraph()
+                    paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                    run = paragraph.add_run()
+                    run.add_picture(io.BytesIO(image_bytes), width=DocxInches(6.2))
+            if visual.get("description"):
+                doc.add_paragraph(str(visual["description"]))
+            if visual.get("source"):
+                source_paragraph = doc.add_paragraph()
+                source_paragraph.add_run("数据来源：").bold = True
+                source_paragraph.add_run(str(visual["source"]))
+            doc.add_paragraph("")
+
+    def _append_data_sources_to_word(self, doc: DocxDocument, sources: list[dict[str, str]], *, level: int = 1) -> None:
+        if not sources:
+            return
+        doc.add_heading("数据来源", level=level)
+        for source in sources:
+            parts = [source.get("name", "")]
+            if source.get("publisher"):
+                parts.append(source["publisher"])
+            if source.get("date"):
+                parts.append(source["date"])
+            if source.get("url"):
+                parts.append(source["url"])
+            if source.get("note"):
+                parts.append(source["note"])
+            doc.add_paragraph(" | ".join(part for part in parts if part), style="List Bullet")
+
+    def _append_visuals_to_pdf(self, elements: list[Any], pdf_styles: dict[str, Any], visuals: list[dict[str, Any]], *, heading: str | None = "数据图表") -> None:
+        if not visuals:
+            return
+        if heading:
+            elements.append(Paragraph(self._escape_pdf_text(heading), pdf_styles["heading"]))
+            elements.append(Spacer(1, 8))
+        for visual in visuals:
+            elements.append(Paragraph(self._escape_pdf_text(str(visual.get("title") or "数据图表")), pdf_styles["heading"]))
+            elements.append(Spacer(1, 4))
+            if visual.get("type") == "table":
+                columns = visual.get("columns") or []
+                rows = visual.get("rows") or []
+                if columns and rows:
+                    table_data = [columns, *rows]
+                    table = Table(table_data, repeatRows=1)
+                    table.setStyle(
+                        TableStyle(
+                            [
+                                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E0F2FE")),
+                                ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#0F172A")),
+                                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
+                                ("FONTNAME", (0, 0), (-1, -1), pdf_styles["normal"].fontName),
+                                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+                            ]
+                        )
+                    )
+                    elements.append(table)
+            else:
+                image_bytes = self._render_chart_image(visual)
+                if image_bytes:
+                    preview = PilImage.open(io.BytesIO(image_bytes))
+                    pdf_image = RLImage(io.BytesIO(image_bytes), width=6.1 * inch, height=6.1 * inch * (preview.height / preview.width))
+                    elements.append(pdf_image)
+            elements.append(Spacer(1, 6))
+            if visual.get("description"):
+                elements.append(Paragraph(self._escape_pdf_text(str(visual["description"])), pdf_styles["normal"]))
+                elements.append(Spacer(1, 4))
+            if visual.get("source"):
+                elements.append(Paragraph(self._escape_pdf_text(f"数据来源：{visual['source']}"), pdf_styles["normal"]))
+                elements.append(Spacer(1, 6))
+
+    def _append_data_sources_to_pdf(self, elements: list[Any], pdf_styles: dict[str, Any], sources: list[dict[str, str]]) -> None:
+        if not sources:
+            return
+        elements.append(Paragraph("数据来源", pdf_styles["heading"]))
+        elements.append(Spacer(1, 6))
+        for source in sources:
+            parts = [source.get("name", "")]
+            if source.get("publisher"):
+                parts.append(source["publisher"])
+            if source.get("date"):
+                parts.append(source["date"])
+            if source.get("url"):
+                parts.append(source["url"])
+            if source.get("note"):
+                parts.append(source["note"])
+            elements.append(Paragraph(self._escape_pdf_text(" | ".join(part for part in parts if part)), pdf_styles["normal"]))
+            elements.append(Spacer(1, 4))
+
+    def _append_visuals_to_excel(self, ws, row_num: int, visuals: list[dict[str, Any]], *, heading: str = "数据图表") -> int:
+        if not visuals:
+            return row_num
+        ws.cell(row=row_num, column=1, value=heading)
+        ws.cell(row=row_num, column=1).font = Font(bold=True, size=13)
+        row_num += 1
+
+        for visual_index, visual in enumerate(visuals, start=1):
+            ws.cell(row=row_num, column=1, value=str(visual.get("title") or f"图表{visual_index}"))
+            ws.cell(row=row_num, column=1).font = Font(bold=True, size=12)
+            row_num += 1
+
+            if visual.get("type") == "table":
+                columns = visual.get("columns") or []
+                rows = visual.get("rows") or []
+                for column_index, column in enumerate(columns, start=1):
+                    cell = ws.cell(row=row_num, column=column_index, value=str(column))
+                    cell.font = Font(bold=True)
+                    cell.fill = PatternFill(fill_type="solid", fgColor="D9EAF7")
+                row_num += 1
+                for row in rows:
+                    for column_index, value in enumerate(row, start=1):
+                        ws.cell(row=row_num, column=column_index, value=str(value))
+                    row_num += 1
+            else:
+                labels = visual.get("labels") or []
+                series = visual.get("series") or []
+                data_start_col = 4
+                ws.cell(row=row_num, column=data_start_col, value="分类")
+                for series_index, series_item in enumerate(series, start=2):
+                    ws.cell(
+                        row=row_num,
+                        column=data_start_col + series_index - 1,
+                        value=str(series_item.get("name") or f"系列{series_index - 1}"),
+                    )
+                row_num += 1
+                for label_index, label in enumerate(labels):
+                    ws.cell(row=row_num + label_index, column=data_start_col, value=str(label))
+                    for series_index, series_item in enumerate(series, start=2):
+                        value = series_item["values"][label_index]
+                        ws.cell(
+                            row=row_num + label_index,
+                            column=data_start_col + series_index - 1,
+                            value=float(value),
+                        )
+
+                data_top = row_num
+                data_bottom = row_num + len(labels) - 1
+                chart_anchor = f"H{max(data_top - 1, 1)}"
+                if visual["type"] in {"pie", "doughnut"}:
+                    chart = PieChart() if visual["type"] == "pie" else DoughnutChart()
+                    data_ref = Reference(ws, min_col=data_start_col + 1, min_row=data_top - 1, max_row=data_bottom)
+                    cats_ref = Reference(ws, min_col=data_start_col, min_row=data_top, max_row=data_bottom)
+                    chart.add_data(data_ref, titles_from_data=True)
+                    chart.set_categories(cats_ref)
+                    chart.height = 9
+                    chart.width = 12
+                else:
+                    if visual["type"] == "line":
+                        chart = LineChart()
+                        chart.style = 12
+                    elif visual["type"] == "area":
+                        chart = AreaChart()
+                        chart.style = 12
+                    elif visual["type"] == "radar":
+                        chart = RadarChart()
+                        chart.type = "marker"
+                    else:
+                        chart = BarChart()
+                        # 漏斗图无原生 Excel 类型，降级为横向条形图呈现
+                        chart.type = "bar" if visual["type"] in {"horizontal_bar", "funnel"} else "col"
+                        chart.style = 10
+                        if visual["type"] == "stacked_bar":
+                            chart.grouping = "stacked"
+                            chart.overlap = 100
+                    chart.y_axis.title = str(visual.get("unit") or "数值")
+                    chart.x_axis.title = "分类"
+                    chart.height = 9
+                    chart.width = 14
+                    data_ref = Reference(
+                        ws,
+                        min_col=data_start_col + 1,
+                        max_col=data_start_col + len(series),
+                        min_row=data_top - 1,
+                        max_row=data_bottom,
+                    )
+                    cats_ref = Reference(ws, min_col=data_start_col, min_row=data_top, max_row=data_bottom)
+                    chart.add_data(data_ref, titles_from_data=True)
+                    chart.set_categories(cats_ref)
+                chart.title = str(visual.get("title") or f"图表{visual_index}")
+                ws.add_chart(chart, chart_anchor)
+                row_num = data_bottom + 18
+
+            if visual.get("description"):
+                ws.cell(row=row_num, column=1, value=f"解读：{visual['description']}")
+                row_num += 1
+            if visual.get("source"):
+                ws.cell(row=row_num, column=1, value=f"数据来源：{visual['source']}")
+                row_num += 1
+            row_num += 2
+        return row_num
+
+    def _append_data_sources_to_excel(self, ws, row_num: int) -> int:
+        sources = self._collect_data_sources()
+        if not sources:
+            return row_num
+        ws.cell(row=row_num, column=1, value="数据来源")
+        ws.cell(row=row_num, column=1).font = Font(bold=True, size=13)
+        row_num += 1
+        headers = ["名称", "机构", "日期", "链接", "备注"]
+        for column_index, header in enumerate(headers, start=1):
+            cell = ws.cell(row=row_num, column=column_index, value=header)
+            cell.font = Font(bold=True)
+            cell.fill = PatternFill(fill_type="solid", fgColor="D9EAF7")
+        row_num += 1
+        for source in sources:
+            values = [source.get("name", ""), source.get("publisher", ""), source.get("date", ""), source.get("url", ""), source.get("note", "")]
+            for column_index, value in enumerate(values, start=1):
+                ws.cell(row=row_num, column=column_index, value=str(value))
+            row_num += 1
+        return row_num + 1
 
     def _label(self, key: Any) -> str:
         if key is None:
@@ -242,7 +1106,7 @@ class ExportGenerator:
         return {
             key: value
             for key, value in self.data.items()
-            if key not in consumed_keys and value not in (None, "", [], {})
+            if key not in consumed_keys and key not in self.NON_CONTENT_KEYS and value not in (None, "", [], {})
         }
 
     def _apply_docx_global_font(self, doc: DocxDocument) -> None:
@@ -329,10 +1193,154 @@ class ExportGenerator:
                     except Exception:
                         continue
 
+    def _clean_markdown_heading_text(self, text: str) -> str:
+        cleaned = re.sub(r"\s+", " ", str(text or "")).strip()
+        cleaned = re.sub(r"^[^0-9A-Za-z\u4e00-\u9fff]+", "", cleaned).strip()
+        return cleaned
+
+    def _iter_inline_markdown_tokens(self, text: str) -> List[tuple[str, str]]:
+        pattern = re.compile(r"(\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|\*[^*\n]+\*|_[^_\n]+_)")
+        tokens: List[tuple[str, str]] = []
+        last_index = 0
+        for match in pattern.finditer(text):
+            if match.start() > last_index:
+                tokens.append(("text", text[last_index:match.start()]))
+            token = match.group(0)
+            if token.startswith("**") and token.endswith("**"):
+                tokens.append(("bold", token[2:-2]))
+            elif token.startswith("__") and token.endswith("__"):
+                tokens.append(("bold", token[2:-2]))
+            elif token.startswith("`") and token.endswith("`"):
+                tokens.append(("code", token[1:-1]))
+            elif token.startswith("*") and token.endswith("*"):
+                tokens.append(("italic", token[1:-1]))
+            elif token.startswith("_") and token.endswith("_"):
+                tokens.append(("italic", token[1:-1]))
+            last_index = match.end()
+        if last_index < len(text):
+            tokens.append(("text", text[last_index:]))
+        return [(kind, value) for kind, value in tokens if value]
+
+    def _append_inline_markdown_runs(self, paragraph: Any, text: str) -> None:
+        normalized = re.sub(r"\s+", " ", str(text or "")).strip()
+        if not normalized:
+            return
+
+        tokens = self._iter_inline_markdown_tokens(normalized)
+        if not tokens:
+            paragraph.add_run(normalized)
+            return
+
+        for kind, value in tokens:
+            run = paragraph.add_run(value)
+            if kind == "bold":
+                run.bold = True
+            elif kind == "italic":
+                run.italic = True
+            elif kind == "code":
+                run.font.name = "Consolas"
+
+    def _add_markdown_paragraph(self, doc: DocxDocument, text: str, *, style: Optional[str] = None) -> None:
+        paragraph = doc.add_paragraph(style=style)
+        self._append_inline_markdown_runs(paragraph, text)
+
+    def _add_markdown_content(self, doc: DocxDocument, markdown_text: str, *, base_heading_level: int = 1) -> None:
+        text = str(markdown_text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+        if not text:
+            return
+
+        in_code_block = False
+        code_lines: List[str] = []
+        paragraph_lines: List[str] = []
+
+        def flush_paragraph() -> None:
+            if not paragraph_lines:
+                return
+            self._add_markdown_paragraph(doc, " ".join(paragraph_lines))
+            paragraph_lines.clear()
+
+        def flush_code_block() -> None:
+            if not code_lines:
+                return
+            for code_line in code_lines:
+                paragraph = doc.add_paragraph()
+                run = paragraph.add_run(code_line)
+                run.font.name = "Consolas"
+            code_lines.clear()
+
+        for raw_line in text.splitlines():
+            line = raw_line.rstrip()
+            stripped = line.strip()
+
+            if stripped.startswith("```"):
+                flush_paragraph()
+                if in_code_block:
+                    flush_code_block()
+                    in_code_block = False
+                else:
+                    in_code_block = True
+                continue
+
+            if in_code_block:
+                code_lines.append(line)
+                continue
+
+            if not stripped:
+                flush_paragraph()
+                continue
+
+            heading_match = re.match(r"^(#{1,6})\s+(.+)$", stripped)
+            if heading_match:
+                flush_paragraph()
+                heading_text = self._clean_markdown_heading_text(heading_match.group(2))
+                if heading_text:
+                    doc.add_heading(heading_text, level=min(base_heading_level + len(heading_match.group(1)) - 1, 4))
+                continue
+
+            if re.fullmatch(r"[-*_]{3,}", stripped):
+                flush_paragraph()
+                continue
+
+            bullet_match = re.match(r"^[-*+]\s+(.+)$", stripped)
+            if bullet_match:
+                flush_paragraph()
+                self._add_markdown_paragraph(doc, bullet_match.group(1), style="List Bullet")
+                continue
+
+            number_match = re.match(r"^\d+[.)]\s+(.+)$", stripped)
+            if number_match:
+                flush_paragraph()
+                self._add_markdown_paragraph(doc, number_match.group(1), style="List Number")
+                continue
+
+            quote_match = re.match(r"^>\s+(.+)$", stripped)
+            if quote_match:
+                flush_paragraph()
+                paragraph = doc.add_paragraph()
+                run = paragraph.add_run(quote_match.group(1))
+                run.italic = True
+                continue
+
+            table_match = stripped.startswith("|") and stripped.endswith("|")
+            if table_match:
+                flush_paragraph()
+                cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+                if all(re.fullmatch(r":?-{3,}:?", cell or "") for cell in cells):
+                    continue
+                self._add_markdown_paragraph(doc, "    ".join(cell for cell in cells if cell))
+                continue
+
+            paragraph_lines.append(stripped)
+
+        flush_paragraph()
+        if in_code_block:
+            flush_code_block()
+
     # ─── Word 文档生成 ──────────────────────────────────
     def generate_word(self) -> bytes:
         """生成 Word 文档 (.docx)"""
         doc = DocxDocument()
+        pending_visuals = self._collect_visuals()
 
         # 标题
         title_para = doc.add_heading(self.title, level=0)
@@ -340,11 +1348,14 @@ class ExportGenerator:
 
         # 根据文档类型添加内容
         if self.doc_type == "meeting" and "sections" in self.data:
-            self._add_meeting_content(doc)
+            self._add_meeting_content(doc, pending_visuals=pending_visuals)
         elif self.doc_type == "report" and "summary" in self.data:
-            self._add_report_content(doc)
+            self._add_report_content(doc, pending_visuals=pending_visuals)
         else:
-            self._add_generic_content(doc)
+            self._add_generic_content(doc, pending_visuals=pending_visuals)
+
+        self._append_visuals_to_word(doc, pending_visuals, level=1)
+        self._append_data_sources_to_word(doc, self._collect_data_sources(), level=1)
 
         # 保存到字节流
         self._apply_docx_global_font(doc)
@@ -353,7 +1364,7 @@ class ExportGenerator:
         buffer.seek(0)
         return buffer.getvalue()
 
-    def _add_meeting_content(self, doc: DocxDocument):
+    def _add_meeting_content(self, doc: DocxDocument, *, pending_visuals: list[dict[str, Any]] | None = None):
         """添加会议纪要内容"""
         # 时间
         if "time" in self.data:
@@ -379,10 +1390,17 @@ class ExportGenerator:
                     content = section.get("content", "")
                     if heading:
                         doc.add_heading(heading, level=1)
-                    for line in self._flatten_value_lines(content):
-                        doc.add_paragraph(line.lstrip())
+                    if isinstance(content, str):
+                        self._add_markdown_content(doc, content, base_heading_level=2)
+                    else:
+                        for line in self._flatten_value_lines(content):
+                            doc.add_paragraph(line.lstrip())
                 elif isinstance(section, str):
-                    doc.add_paragraph(section)
+                    self._add_markdown_content(doc, section, base_heading_level=2)
+                if isinstance(section, dict):
+                    section_visuals = self._collect_visuals(section)
+                    section_visuals.extend(self._consume_matching_visuals(pending_visuals, heading, content))
+                    self._append_visuals_to_word(doc, section_visuals, heading=None, level=2)
 
         # 决议事项
         if "decisions" in self.data and isinstance(self.data["decisions"], list):
@@ -398,15 +1416,51 @@ class ExportGenerator:
 
         remaining = self._remaining_data({"title", "time", "attendees", "sections", "decisions", "actionItems"})
         if remaining:
-            self._add_generic_content(doc, remaining)
+            self._add_generic_content(doc, remaining, pending_visuals=pending_visuals)
 
-    def _add_report_content(self, doc: DocxDocument):
+    def _add_report_content(self, doc: DocxDocument, *, pending_visuals: list[dict[str, Any]] | None = None):
         """添加工作报告内容"""
+        has_structured_sections = isinstance(self.data.get("sections"), list) and any(
+            isinstance(section, dict) for section in self.data["sections"]
+        )
+
         # 概述
         if "summary" in self.data:
             doc.add_heading("概述", level=1)
-            for line in self._flatten_value_lines(self.data["summary"]):
-                doc.add_paragraph(line.lstrip())
+            if isinstance(self.data["summary"], str):
+                self._add_markdown_content(doc, self.data["summary"], base_heading_level=2)
+            else:
+                for line in self._flatten_value_lines(self.data["summary"]):
+                    doc.add_paragraph(line.lstrip())
+            if not has_structured_sections:
+                self._append_visuals_to_word(
+                    doc,
+                    self._consume_matching_visuals(pending_visuals, "概述", self.data["summary"]),
+                    heading="概述图表",
+                    level=2,
+                )
+
+        # 章节型报告：结构化 sections 作为正式章节渲染为一级标题，
+        # 不再降级到"章节内容"分组下的二级标题（否则导出的文档里章节结构丢失）
+        if has_structured_sections:
+            for section in self.data["sections"]:
+                if isinstance(section, dict):
+                    heading = section.get("heading") or section.get("title") or ""
+                    content = section.get("content") or section.get("summary") or ""
+                    if heading:
+                        doc.add_heading(str(heading), level=1)
+                    if isinstance(content, str):
+                        self._add_markdown_content(doc, content, base_heading_level=2)
+                    else:
+                        for line in self._flatten_value_lines(content):
+                            doc.add_paragraph(line.lstrip())
+                    section_visuals = self._collect_visuals(section)
+                    section_visuals.extend(
+                        self._consume_matching_visuals(pending_visuals, heading or "本节", content)
+                    )
+                    self._append_visuals_to_word(doc, section_visuals, heading=None, level=2)
+                elif isinstance(section, str):
+                    self._add_markdown_content(doc, section, base_heading_level=2)
 
         # 关键成果
         if "achievements" in self.data and isinstance(self.data["achievements"], list):
@@ -415,6 +1469,13 @@ class ExportGenerator:
                 for line in self._flatten_value_lines(item):
                     stripped = line.lstrip()
                     doc.add_paragraph(stripped[2:] if stripped.startswith("• ") else stripped, style="List Bullet")
+            if not has_structured_sections:
+                self._append_visuals_to_word(
+                    doc,
+                    self._consume_matching_visuals(pending_visuals, "关键成果", self.data["achievements"]),
+                    heading="关键成果图表",
+                    level=2,
+                )
 
         # 存在问题
         if "issues" in self.data and isinstance(self.data["issues"], list):
@@ -423,6 +1484,13 @@ class ExportGenerator:
                 for line in self._flatten_value_lines(item):
                     stripped = line.lstrip()
                     doc.add_paragraph(stripped[2:] if stripped.startswith("• ") else stripped, style="List Bullet")
+            if not has_structured_sections:
+                self._append_visuals_to_word(
+                    doc,
+                    self._consume_matching_visuals(pending_visuals, "存在问题", self.data["issues"]),
+                    heading="存在问题图表",
+                    level=2,
+                )
 
         # 下一步计划
         if "nextSteps" in self.data and isinstance(self.data["nextSteps"], list):
@@ -431,16 +1499,32 @@ class ExportGenerator:
                 for line in self._flatten_value_lines(item):
                     stripped = line.lstrip()
                     doc.add_paragraph(stripped[2:] if stripped.startswith("• ") else stripped, style="List Number")
+            if not has_structured_sections:
+                self._append_visuals_to_word(
+                    doc,
+                    self._consume_matching_visuals(pending_visuals, "下一步计划", self.data["nextSteps"]),
+                    heading="下一步计划图表",
+                    level=2,
+                )
 
-        remaining = self._remaining_data({"title", "summary", "achievements", "issues", "nextSteps"})
+        consumed_keys = {"title", "summary", "achievements", "issues", "nextSteps"}
+        if has_structured_sections:
+            consumed_keys = consumed_keys | {"sections"}
+        remaining = self._remaining_data(consumed_keys)
         if remaining:
-            self._add_generic_content(doc, remaining)
+            self._add_generic_content(doc, remaining, pending_visuals=pending_visuals)
 
-    def _add_generic_content(self, doc: DocxDocument, data: Dict[str, Any] | None = None):
+    def _add_generic_content(
+        self,
+        doc: DocxDocument,
+        data: Dict[str, Any] | None = None,
+        *,
+        pending_visuals: list[dict[str, Any]] | None = None,
+    ):
         """通用内容处理：将结构化数据渲染为可读文档，而不是原始 JSON"""
         data = data or self.data
         for key, value in data.items():
-            if key == "title" or not value:
+            if key == "title" or key in self.NON_CONTENT_KEYS or not value:
                 continue
 
             if key == "sections" and isinstance(value, list):
@@ -451,23 +1535,40 @@ class ExportGenerator:
                         content = section.get("content") or section.get("summary") or ""
                         if heading:
                             doc.add_heading(str(heading), level=2)
-                        for line in self._flatten_value_lines(content):
-                            stripped = line.lstrip()
-                            if stripped.startswith("• "):
-                                doc.add_paragraph(stripped[2:], style="List Bullet")
-                            else:
-                                doc.add_paragraph(stripped)
+                        if isinstance(content, str):
+                            self._add_markdown_content(doc, content, base_heading_level=3)
+                        else:
+                            for line in self._flatten_value_lines(content):
+                                stripped = line.lstrip()
+                                if stripped.startswith("• "):
+                                    doc.add_paragraph(stripped[2:], style="List Bullet")
+                                else:
+                                    doc.add_paragraph(stripped)
                     elif isinstance(section, str):
-                        doc.add_paragraph(section)
+                        self._add_markdown_content(doc, section, base_heading_level=3)
+                    if isinstance(section, dict):
+                        section_heading = section.get("heading") or section.get("title") or "本节"
+                        section_visuals = self._collect_visuals(section)
+                        section_visuals.extend(self._consume_matching_visuals(pending_visuals, section_heading, content))
+                        self._append_visuals_to_word(doc, section_visuals, heading=None, level=2)
                 continue
 
             doc.add_heading(self._label(key), level=1)
-            for line in self._flatten_value_lines(value):
-                stripped = line.lstrip()
-                if stripped.startswith("• "):
-                    doc.add_paragraph(stripped[2:], style="List Bullet")
-                else:
-                    doc.add_paragraph(stripped)
+            if isinstance(value, str):
+                self._add_markdown_content(doc, value, base_heading_level=2)
+            else:
+                for line in self._flatten_value_lines(value):
+                    stripped = line.lstrip()
+                    if stripped.startswith("• "):
+                        doc.add_paragraph(stripped[2:], style="List Bullet")
+                    else:
+                        doc.add_paragraph(stripped)
+            self._append_visuals_to_word(
+                doc,
+                self._consume_matching_visuals(pending_visuals, self._label(key), value),
+                heading=f"{self._label(key)}图表",
+                level=2,
+            )
 
     # ── 元素结构归一化（兼容扁平格式和嵌套格式） ─────────────
     def _normalize_element(self, element: dict) -> dict:
@@ -1863,6 +2964,7 @@ class ExportGenerator:
         wb = Workbook()
         ws = wb.active
         ws.title = self.title[:31]  # Excel工作表名称最长31字符
+        pending_visuals = self._collect_visuals()
 
         # 标题行
         ws.merge_cells("A1:B1")
@@ -1874,13 +2976,16 @@ class ExportGenerator:
 
         # 根据文档类型添加内容
         if self.doc_type == "excel" or (isinstance(self.data.get("columns"), list) and isinstance(self.data.get("rows"), list)):
-            row_num = self._add_table_to_excel(ws, row_num)
+            row_num = self._add_table_to_excel(ws, row_num, pending_visuals=pending_visuals)
         elif self.doc_type == "meeting" and "sections" in self.data:
-            row_num = self._add_meeting_to_excel(ws, row_num)
+            row_num = self._add_meeting_to_excel(ws, row_num, pending_visuals=pending_visuals)
         elif self.doc_type == "report" and "summary" in self.data:
-            row_num = self._add_report_to_excel(ws, row_num)
+            row_num = self._add_report_to_excel(ws, row_num, pending_visuals=pending_visuals)
         else:
-            row_num = self._add_generic_to_excel(ws, row_num)
+            row_num = self._add_generic_to_excel(ws, row_num, pending_visuals=pending_visuals)
+
+        row_num = self._append_visuals_to_excel(ws, row_num, pending_visuals)
+        row_num = self._append_data_sources_to_excel(ws, row_num)
 
         # 自动调整列宽
         for column_cells in ws.columns:
@@ -1907,7 +3012,7 @@ class ExportGenerator:
         buffer.seek(0)
         return buffer.getvalue()
 
-    def _add_table_to_excel(self, ws, row_num: int) -> int:
+    def _add_table_to_excel(self, ws, row_num: int, *, pending_visuals: list[dict[str, Any]] | None = None) -> int:
         """添加标准表格结构到Excel（columns + rows）"""
         columns = self.data.get("columns") or []
         rows = self.data.get("rows") or []
@@ -1956,9 +3061,15 @@ class ExportGenerator:
                 ws[f"B{row_num}"].alignment = Alignment(vertical="top", wrap_text=True)
                 row_num += 1
 
+        row_num = self._append_visuals_to_excel(
+            ws,
+            row_num + 1,
+            self._consume_matching_visuals(pending_visuals, self.title, summary, columns, rows, notes),
+            heading="相关图表",
+        )
         return row_num
 
-    def _add_meeting_to_excel(self, ws, row_num: int) -> int:
+    def _add_meeting_to_excel(self, ws, row_num: int, *, pending_visuals: list[dict[str, Any]] | None = None) -> int:
         """添加会议纪要到Excel"""
         # 时间
         if "time" in self.data:
@@ -1993,6 +3104,9 @@ class ExportGenerator:
                     ws[f"A{row_num}"].alignment = Alignment(vertical="top", wrap_text=True)
                     ws[f"B{row_num}"].alignment = Alignment(vertical="top", wrap_text=True)
                     row_num += 1
+                    section_visuals = self._collect_visuals(section)
+                    section_visuals.extend(self._consume_matching_visuals(pending_visuals, heading, content))
+                    row_num = self._append_visuals_to_excel(ws, row_num, section_visuals, heading=f"{heading or '本节'}图表")
                 elif isinstance(section, str):
                     ws[f"A{row_num}"] = section
                     ws[f"A{row_num}"].alignment = Alignment(vertical="top", wrap_text=True)
@@ -2024,8 +3138,11 @@ class ExportGenerator:
 
         return row_num
 
-    def _add_report_to_excel(self, ws, row_num: int) -> int:
+    def _add_report_to_excel(self, ws, row_num: int, *, pending_visuals: list[dict[str, Any]] | None = None) -> int:
         """添加工作报告到Excel"""
+        has_structured_sections = isinstance(self.data.get("sections"), list) and any(
+            isinstance(section, dict) for section in self.data["sections"]
+        )
         sections = [
             ("summary", "概述"),
             ("achievements", "关键成果"),
@@ -2045,27 +3162,42 @@ class ExportGenerator:
                     ws[f"A{row_num}"].alignment = Alignment(wrap_text=True, vertical="top")
                     row_num += 1
 
+                if not has_structured_sections:
+                    row_num = self._append_visuals_to_excel(
+                        ws,
+                        row_num,
+                        self._consume_matching_visuals(pending_visuals, label, value),
+                        heading=f"{label}图表",
+                    )
                 row_num += 1
 
         remaining = self._remaining_data({"title", "summary", "achievements", "issues", "nextSteps"})
         if remaining:
-            row_num = self._add_generic_to_excel(ws, row_num)
+            row_num = self._add_generic_to_excel(ws, row_num, remaining, pending_visuals=pending_visuals)
 
         return row_num
 
-    def _add_generic_to_excel(self, ws, row_num: int) -> int:
+    def _add_generic_to_excel(
+        self,
+        ws,
+        row_num: int,
+        data: Dict[str, Any] | None = None,
+        *,
+        pending_visuals: list[dict[str, Any]] | None = None,
+    ) -> int:
         """通用内容添加到Excel：拆成字段/内容两列，避免原始 JSON 直接入表"""
+        data = data or self.data
         ws[f"A{row_num}"] = "字段"
         ws[f"B{row_num}"] = "内容"
         ws[f"A{row_num}"].font = Font(bold=True, size=12)
         ws[f"B{row_num}"].font = Font(bold=True, size=12)
         row_num += 1
 
-        if "sections" in self.data and isinstance(self.data["sections"], list):
+        if "sections" in data and isinstance(data["sections"], list):
             ws[f"A{row_num}"] = "章节内容"
             ws[f"A{row_num}"].font = Font(bold=True, size=12)
             row_num += 1
-            for section in self.data["sections"]:
+            for section in data["sections"]:
                 if isinstance(section, dict):
                     heading = section.get("heading") or section.get("title") or ""
                     content = section.get("content") or section.get("summary") or ""
@@ -2075,19 +3207,28 @@ class ExportGenerator:
                     ws[f"A{row_num}"].alignment = Alignment(vertical="top", wrap_text=True)
                     ws[f"B{row_num}"].alignment = Alignment(vertical="top", wrap_text=True)
                     row_num += 1
+                    section_visuals = self._collect_visuals(section)
+                    section_visuals.extend(self._consume_matching_visuals(pending_visuals, heading, content))
+                    row_num = self._append_visuals_to_excel(ws, row_num, section_visuals, heading=f"{heading or '本节'}图表")
                 elif isinstance(section, str):
                     ws[f"B{row_num}"] = section
                     ws[f"B{row_num}"].alignment = Alignment(vertical="top", wrap_text=True)
                     row_num += 1
             row_num += 1
 
-        filtered_data = {k: v for k, v in self.data.items() if k != "sections"}
+        filtered_data = {k: v for k, v in data.items() if k != "sections" and k not in self.NON_CONTENT_KEYS}
         for label, content in self._flatten_dict_rows(filtered_data):
             ws[f"A{row_num}"] = label
             ws[f"B{row_num}"] = content
             ws[f"A{row_num}"].alignment = Alignment(vertical="top", wrap_text=True)
             ws[f"B{row_num}"].alignment = Alignment(vertical="top", wrap_text=True)
             row_num += 1
+            row_num = self._append_visuals_to_excel(
+                ws,
+                row_num,
+                self._consume_matching_visuals(pending_visuals, label, content),
+                heading=f"{label}图表",
+            )
 
         return row_num + 1
 
@@ -2145,6 +3286,7 @@ class ExportGenerator:
                         continue
         
         buffer = io.BytesIO()
+        pending_visuals = self._collect_visuals()
 
         # 创建PDF文档
         doc = SimpleDocTemplate(
@@ -2203,11 +3345,14 @@ class ExportGenerator:
 
         # 根据文档类型添加内容
         if self.doc_type == "meeting" and "sections" in self.data:
-            self._add_meeting_to_pdf(elements, pdf_styles)
+            self._add_meeting_to_pdf(elements, pdf_styles, pending_visuals=pending_visuals)
         elif self.doc_type == "report" and "summary" in self.data:
-            self._add_report_to_pdf(elements, pdf_styles)
+            self._add_report_to_pdf(elements, pdf_styles, pending_visuals=pending_visuals)
         else:
-            self._add_generic_to_pdf(elements, pdf_styles)
+            self._add_generic_to_pdf(elements, pdf_styles, pending_visuals=pending_visuals)
+
+        self._append_visuals_to_pdf(elements, pdf_styles, pending_visuals)
+        self._append_data_sources_to_pdf(elements, pdf_styles, self._collect_data_sources())
 
         # 生成PDF
         doc.build(elements)
@@ -2215,7 +3360,7 @@ class ExportGenerator:
         buffer.seek(0)
         return buffer.getvalue()
 
-    def _add_meeting_to_pdf(self, elements, pdf_styles):
+    def _add_meeting_to_pdf(self, elements, pdf_styles, *, pending_visuals: list[dict[str, Any]] | None = None):
         """添加会议纪要到PDF"""
         # 时间
         if "time" in self.data:
@@ -2236,13 +3381,15 @@ class ExportGenerator:
                     heading = section.get("heading", "")
                     content = section.get("content", "")
                     if heading:
-                        elements.append(Paragraph(heading, pdf_styles["heading"]))
+                        elements.append(Paragraph(self._escape_pdf_text(heading), pdf_styles["heading"]))
                     for line in self._flatten_value_lines(content):
-                        safe_line = line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-                        elements.append(Paragraph(safe_line, pdf_styles["normal"]))
+                        elements.append(Paragraph(self._escape_pdf_text(line), pdf_styles["normal"]))
                         elements.append(Spacer(1, 6))
+                    section_visuals = self._collect_visuals(section)
+                    section_visuals.extend(self._consume_matching_visuals(pending_visuals, heading, content))
+                    self._append_visuals_to_pdf(elements, pdf_styles, section_visuals, heading=None)
                 elif isinstance(section, str):
-                    elements.append(Paragraph(section, pdf_styles["normal"]))
+                    elements.append(Paragraph(self._escape_pdf_text(section), pdf_styles["normal"]))
                     elements.append(Spacer(1, 6))
 
         # 决议事项
@@ -2261,18 +3408,57 @@ class ExportGenerator:
 
         remaining = self._remaining_data({"title", "time", "attendees", "sections", "decisions", "actionItems"})
         if remaining:
-            self._add_generic_to_pdf(elements, pdf_styles, remaining)
+            self._add_generic_to_pdf(elements, pdf_styles, remaining, pending_visuals=pending_visuals)
 
-    def _add_report_to_pdf(self, elements, pdf_styles):
+    def _add_report_to_pdf(self, elements, pdf_styles, *, pending_visuals: list[dict[str, Any]] | None = None):
         """添加工作报告到PDF"""
-        sections = [
-            ("summary", "概述", False),
+        has_structured_sections = isinstance(self.data.get("sections"), list) and any(
+            isinstance(section, dict) for section in self.data["sections"]
+        )
+
+        # 概述
+        if "summary" in self.data:
+            elements.append(Paragraph("概述", pdf_styles["heading"]))
+            elements.append(Spacer(1, 6))
+            for line in self._flatten_value_lines(self.data["summary"]):
+                elements.append(Paragraph(self._escape_pdf_text(line), pdf_styles["normal"]))
+                elements.append(Spacer(1, 4))
+            elements.append(Spacer(1, 8))
+            if not has_structured_sections:
+                self._append_visuals_to_pdf(
+                    elements,
+                    pdf_styles,
+                    self._consume_matching_visuals(pending_visuals, "概述", self.data["summary"]),
+                    heading="概述图表",
+                )
+
+        # 章节型报告：结构化 sections 作为正式章节渲染，不再落入通用分组
+        if has_structured_sections:
+            for section in self.data["sections"]:
+                if isinstance(section, dict):
+                    heading = section.get("heading") or section.get("title") or ""
+                    content = section.get("content") or section.get("summary") or ""
+                    if heading:
+                        elements.append(Paragraph(self._escape_pdf_text(str(heading)), pdf_styles["heading"]))
+                        elements.append(Spacer(1, 6))
+                    for line in self._flatten_value_lines(content):
+                        elements.append(Paragraph(self._escape_pdf_text(line), pdf_styles["normal"]))
+                        elements.append(Spacer(1, 4))
+                    section_visuals = self._collect_visuals(section)
+                    section_visuals.extend(
+                        self._consume_matching_visuals(pending_visuals, heading or "本节", content)
+                    )
+                    self._append_visuals_to_pdf(elements, pdf_styles, section_visuals, heading=None)
+                    elements.append(Spacer(1, 8))
+                elif isinstance(section, str):
+                    elements.append(Paragraph(self._escape_pdf_text(section), pdf_styles["normal"]))
+                    elements.append(Spacer(1, 4))
+
+        for key, label, is_list in [
             ("achievements", "关键成果", True),
             ("issues", "存在问题", True),
             ("nextSteps", "下一步计划", True),
-        ]
-
-        for key, label, is_list in sections:
+        ]:
             if key in self.data:
                 elements.append(Paragraph(label, pdf_styles["heading"]))
                 elements.append(Spacer(1, 6))
@@ -2281,56 +3467,77 @@ class ExportGenerator:
                 if is_list and isinstance(value, list):
                     for item in value:
                         for line in self._flatten_value_lines(item):
-                            safe_line = line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-                            elements.append(Paragraph(safe_line, pdf_styles["normal"]))
+                            elements.append(Paragraph(self._escape_pdf_text(line), pdf_styles["normal"]))
                             elements.append(Spacer(1, 4))
                 else:
                     for line in self._flatten_value_lines(value):
-                        safe_line = line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-                        elements.append(Paragraph(safe_line, pdf_styles["normal"]))
+                        elements.append(Paragraph(self._escape_pdf_text(line), pdf_styles["normal"]))
                         elements.append(Spacer(1, 4))
                     elements.append(Spacer(1, 8))
+                if not has_structured_sections:
+                    self._append_visuals_to_pdf(
+                        elements,
+                        pdf_styles,
+                        self._consume_matching_visuals(pending_visuals, label, value),
+                        heading=f"{label}图表",
+                    )
 
-        remaining = self._remaining_data({"title", "summary", "achievements", "issues", "nextSteps"})
+        consumed_keys = {"title", "summary", "achievements", "issues", "nextSteps"}
+        if has_structured_sections:
+            consumed_keys = consumed_keys | {"sections"}
+        remaining = self._remaining_data(consumed_keys)
         if remaining:
-            self._add_generic_to_pdf(elements, pdf_styles, remaining)
+            self._add_generic_to_pdf(elements, pdf_styles, remaining, pending_visuals=pending_visuals)
 
-    def _add_generic_to_pdf(self, elements, pdf_styles, data: Dict[str, Any] | None = None):
+    def _add_generic_to_pdf(
+        self,
+        elements,
+        pdf_styles,
+        data: Dict[str, Any] | None = None,
+        *,
+        pending_visuals: list[dict[str, Any]] | None = None,
+    ):
         """通用内容添加到PDF：渲染为可读段落和列表，而不是原始 JSON"""
         data = data or self.data
         for key, value in data.items():
-            if key == "title" or not value:
+            if key == "title" or key in self.NON_CONTENT_KEYS or not value:
                 continue
 
             if key == "sections" and isinstance(value, list):
-                elements.append(Paragraph(self._label(key), pdf_styles["heading"]))
+                elements.append(Paragraph(self._escape_pdf_text(self._label(key)), pdf_styles["heading"]))
                 elements.append(Spacer(1, 6))
                 for section in value:
                     if isinstance(section, dict):
                         heading = section.get("heading") or section.get("title") or ""
                         content = section.get("content") or section.get("summary") or ""
                         if heading:
-                            safe_heading = str(heading).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-                            elements.append(Paragraph(safe_heading, pdf_styles["heading"]))
+                            elements.append(Paragraph(self._escape_pdf_text(heading), pdf_styles["heading"]))
                         for line in self._flatten_value_lines(content):
-                            safe_line = line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-                            elements.append(Paragraph(safe_line, pdf_styles["normal"]))
+                            elements.append(Paragraph(self._escape_pdf_text(line), pdf_styles["normal"]))
                             elements.append(Spacer(1, 4))
+                        section_heading = section.get("heading") or section.get("title") or "本节"
+                        section_visuals = self._collect_visuals(section)
+                        section_visuals.extend(self._consume_matching_visuals(pending_visuals, section_heading, content))
+                        self._append_visuals_to_pdf(elements, pdf_styles, section_visuals, heading=None)
                     elif isinstance(section, str):
-                        safe_section = section.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-                        elements.append(Paragraph(safe_section, pdf_styles["normal"]))
+                        elements.append(Paragraph(self._escape_pdf_text(section), pdf_styles["normal"]))
                         elements.append(Spacer(1, 4))
                 elements.append(Spacer(1, 8))
                 continue
 
-            elements.append(Paragraph(self._label(key), pdf_styles["heading"]))
+            elements.append(Paragraph(self._escape_pdf_text(self._label(key)), pdf_styles["heading"]))
             elements.append(Spacer(1, 6))
 
             for line in self._flatten_value_lines(value):
-                safe_line = line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-                elements.append(Paragraph(safe_line, pdf_styles["normal"]))
+                elements.append(Paragraph(self._escape_pdf_text(line), pdf_styles["normal"]))
                 elements.append(Spacer(1, 4))
 
+            self._append_visuals_to_pdf(
+                elements,
+                pdf_styles,
+                self._consume_matching_visuals(pending_visuals, self._label(key), value),
+                heading=f"{self._label(key)}图表",
+            )
             elements.append(Spacer(1, 8))
     
     def _auto_enhance_slide(self, slide, slide_data: dict, accent_color=None):

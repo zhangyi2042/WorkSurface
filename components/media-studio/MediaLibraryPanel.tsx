@@ -1,9 +1,10 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { FolderOpen, Trash2 } from "lucide-react";
 
 import { resolveMediaUrl } from "./mediaApi";
-import type { MediaLibraryItem } from "./types";
+import { getMediaModeLabel, type MediaLibraryItem } from "./types";
 
 const MEDIA_LIBRARY_DRAG_TYPE = "application/x-worksurface-media-library-item";
 
@@ -12,6 +13,7 @@ interface MediaLibraryPanelProps {
   collapsed: boolean;
   items: MediaLibraryItem[];
   selectedFilename: string;
+  headerControls?: ReactNode;
   onSelect: (item: MediaLibraryItem) => void;
   onOpenOriginal: (item: MediaLibraryItem) => void;
   onDelete: (item: MediaLibraryItem) => void;
@@ -43,6 +45,7 @@ export default function MediaLibraryPanel({
   collapsed,
   items,
   selectedFilename,
+  headerControls,
   onSelect,
   onOpenOriginal,
   onDelete,
@@ -62,13 +65,14 @@ export default function MediaLibraryPanel({
         collapsed ? "w-0 opacity-0 -translate-x-4" : "w-[300px] opacity-100 translate-x-0"
       }`}
     >
-      <div className="media-studio-panel w-[300px] h-full bg-white/5 backdrop-blur-md rounded-xl border border-white/10 shadow-xl overflow-hidden">
+      <div className="media-studio-panel w-[300px] h-full bg-white/5 backdrop-blur-md rounded-xl border border-white/10 shadow-xl overflow-hidden flex flex-col">
         <div className="media-library-header px-4 py-3 border-b border-white/10">
+          {headerControls ? <div className="mb-3">{headerControls}</div> : null}
           <div className="media-library-title text-sm font-semibold text-gray-200">已生成图库</div>
           <div className="media-library-help text-xs text-gray-500 mt-1">双击图片预览原图，右键点击可设置保存位置</div>
         </div>
 
-        <div className="media-library-list h-[calc(100%-61px)] overflow-y-auto p-3 space-y-3">
+        <div className="media-library-list flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
           {items.length > 0 ? (
             items.map((item) => {
               const isActive = item.filename === selectedFilename;
@@ -87,6 +91,7 @@ export default function MediaLibraryPanel({
                         filename: item.filename,
                         url: imageUrl,
                         saved_output_path: item.saved_output_path || "",
+                        mode: item.mode,
                       })
                     );
                     event.dataTransfer.setData("text/uri-list", imageUrl);
@@ -138,7 +143,7 @@ export default function MediaLibraryPanel({
                       </button>
                     </div>
                     <div className="media-library-card-meta mt-2 flex items-center justify-between text-xs text-gray-500">
-                      <span>{item.mode === "img2img" ? "图生图" : "文生图"}</span>
+                      <span>{getMediaModeLabel(item.mode)}</span>
                       <span>{formatTime(item.created_at)}</span>
                     </div>
                   </div>

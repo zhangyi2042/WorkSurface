@@ -8,6 +8,7 @@ import {
   ArrowUp,
   Download,
   FileText,
+  FolderOpen,
   Image as ImageIcon,
   Loader2,
   Plus,
@@ -258,6 +259,17 @@ export default function ReportStudio({
     () => templates.find((section) => section.id === selectedSectionId) || null,
     [templates, selectedSectionId]
   );
+
+  const dataFileFolderPath = useMemo(() => {
+    const rawPath = String(workspace?.data_file?.path || "").trim();
+    if (!rawPath) return "";
+    const normalizedPath = rawPath.replace(/[\\/]+$/, "");
+    const lastSeparatorIndex = Math.max(
+      normalizedPath.lastIndexOf("\\"),
+      normalizedPath.lastIndexOf("/")
+    );
+    return lastSeparatorIndex >= 0 ? normalizedPath.slice(0, lastSeparatorIndex) : normalizedPath;
+  }, [workspace?.data_file?.path]);
 
   useLayoutEffect(() => {
     const nextPositions: Record<string, DOMRect> = {};
@@ -517,6 +529,27 @@ export default function ReportStudio({
     },
     [API_BASE, syncWorkspace, workspace?.id]
   );
+
+  const handleOpenDataFileLocation = useCallback(async () => {
+    setWorkspaceError("");
+    setBuildMessage("");
+
+    if (!dataFileFolderPath) {
+      setWorkspaceError("当前还没有可打开的主数据文件存放位置");
+      return;
+    }
+
+    try {
+      const opened = await window.electronAPI?.openFile(dataFileFolderPath);
+      if (!opened) {
+        setWorkspaceError("打开主数据文件存放位置失败");
+        return;
+      }
+      setBuildMessage(`已打开主数据文件存放位置：${dataFileFolderPath}`);
+    } catch (error: any) {
+      setWorkspaceError(error?.message || "打开主数据文件存放位置失败");
+    }
+  }, [dataFileFolderPath]);
 
   const refreshGalleryItems = useCallback(
     async (assetType: "cover" | "background") => {
@@ -1233,6 +1266,18 @@ export default function ReportStudio({
               图表提取：{workspace?.charts?.length || 0} 张
               {" · "}
               问题识别：{workspace?.data_file?.question_count || 0} 个
+            </div>
+            <div className="flex items-center justify-end pt-1">
+              <button
+                type="button"
+                onClick={handleOpenDataFileLocation}
+                disabled={!dataFileFolderPath}
+                className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-gray-300 border border-white/10 bg-white/5 hover:bg-white/10 hover:text-gray-100 transition disabled:cursor-not-allowed disabled:opacity-40"
+                title={dataFileFolderPath ? "打开主数据文件存放位置" : "请先上传主数据文件"}
+              >
+                <FolderOpen size={14} />
+                打开位置
+              </button>
             </div>
           </div>
 

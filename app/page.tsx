@@ -7,6 +7,7 @@ import { Settings, Minus, Square, X, PanelLeftClose, PanelLeftOpen, ChevronDown 
 import DocumentGenerator from "@/components/DocumentGenerator";
 import MediaGenerator from "@/components/MediaGenerator";
 import ReportGenerator from "@/components/ReportGenerator";
+import DataReportStudio from "@/components/data-report-studio/DataReportStudio";
 import StampGenerator from "@/components/StampGenerator";
 import SmartChatModule from "@/components/smart-chat/SmartChatModule";
 import StatusBar from "@/components/StatusBar";
@@ -96,6 +97,7 @@ type AppSettings = {
   temperature: number;
   topP: number;
   comfyuiUrl: string;
+  showStampGenerator: boolean;
   maxTokens: number;
   searchEngine: string;
   uiTheme: string;
@@ -104,7 +106,7 @@ type AppSettings = {
 
 export default function Home() {
   // 页面切换（四个标签页）
-  const [activeTab, setActiveTab] = useState<'chat' | 'document' | 'multimedia' | 'report' | 'stamp'>('document');
+  const [activeTab, setActiveTab] = useState<'chat' | 'document' | 'multimedia' | 'report' | 'dataReport' | 'stamp'>('document');
   
   // 窗口折叠状态（控制文档列表显示/隐藏）
   const [collapsed, setCollapsed] = useState(false);
@@ -125,6 +127,7 @@ export default function Home() {
     temperature: 0.7,
     topP: 0.95,
     comfyuiUrl: RELEASE_RUNTIME.comfyuiUrl,
+    showStampGenerator: true,
     maxTokens: 4096,  // AI 生成的最大 token 数（全局设置）
     searchEngine: 'auto',
     uiTheme: 'white',
@@ -137,6 +140,7 @@ export default function Home() {
   const [vllmModels, setVllmModels] = useState<VllmModelItem[]>([]);
   const [isLoadingModels, setIsLoadingModels] = useState(false);
   const [modelListMessage, setModelListMessage] = useState('');
+  const [appVersion, setAppVersion] = useState('');
   
   // 用于防抖保存的 ref
   const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -147,6 +151,7 @@ export default function Home() {
   // Python 后端地址（统一固定使用 127.0.0.1，避免 localhost 在 Electron 环境下不稳定）
   const API_BASE = RELEASE_RUNTIME.apiBaseUrl;
   const resolvedVllmUrl = sanitizeVllmUrl(settings.vllmUrl);
+  const isStampGeneratorEnabled = settings.showStampGenerator !== false;
   
   // 状态栏数据
   const defaultStatusBar = {
@@ -207,6 +212,25 @@ export default function Home() {
 
   useEffect(() => {
     setHasHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    const loadAppVersion = async () => {
+      try {
+        const result = await window.electronAPI?.getAppVersion?.();
+        if (!mounted) return;
+        if (result?.success && typeof result.version === 'string') {
+          setAppVersion(result.version);
+        }
+      } catch {
+        // noop
+      }
+    };
+    void loadAppVersion();
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   // 组件卸载时清理定时器
@@ -358,10 +382,10 @@ export default function Home() {
 
   // Segmented Control 滑动指示器位置（四个标签页）
   const [sliderPosition, setSliderPosition] = useState({ left: 0, width: 0 });
-  const tabRefs = useRef<(HTMLButtonElement | null)[]>([null, null, null, null, null]);
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([null, null, null, null, null, null]);
   
   useEffect(() => {
-    const index = activeTab === 'chat' ? 0 : activeTab === 'document' ? 1 : activeTab === 'multimedia' ? 2 : activeTab === 'report' ? 3 : 4;
+    const index = activeTab === 'chat' ? 0 : activeTab === 'document' ? 1 : activeTab === 'multimedia' ? 2 : activeTab === 'report' ? 3 : activeTab === 'dataReport' ? 4 : 5;
     if (tabRefs.current[index]) {
       setSliderPosition({ left: tabRefs.current[index]!.offsetLeft, width: tabRefs.current[index]!.offsetWidth });
     }
@@ -486,6 +510,12 @@ export default function Home() {
       setShowComfyuiSetting(false);
     }
   }, [showSettings]);
+
+  useEffect(() => {
+    if (!isStampGeneratorEnabled && activeTab === 'stamp') {
+      setActiveTab('document');
+    }
+  }, [activeTab, isStampGeneratorEnabled]);
 
   useEffect(() => {
     const themeValue = String((settings as any).uiTheme || "white");
@@ -696,15 +726,29 @@ export default function Home() {
 
             <button
               ref={(el) => { tabRefs.current[4] = el; }}
-              onClick={() => setActiveTab('stamp')}
-              className={`ui-nav-tab ${activeTab === 'stamp' ? 'ui-nav-tab--active' : ''} relative z-10 flex items-center gap-1.5 px-3 h-full rounded-[7px] text-xs font-medium transition-colors duration-300 ${
-                activeTab === 'stamp'
+              onClick={() => setActiveTab('dataReport')}
+              className={`ui-nav-tab ${activeTab === 'dataReport' ? 'ui-nav-tab--active' : ''} relative z-10 flex items-center gap-1.5 px-3 h-full rounded-[7px] text-xs font-medium transition-colors duration-300 ${
+                activeTab === 'dataReport'
                   ? 'text-[color:var(--control-active-text)]'
                   : 'text-[color:var(--control-text)] hover:text-[color:var(--control-text-hover)]'
               }`}
             >
-              印章生成
+              数据报告生成
             </button>
+
+            {isStampGeneratorEnabled && (
+              <button
+                ref={(el) => { tabRefs.current[5] = el; }}
+                onClick={() => setActiveTab('stamp')}
+                className={`ui-nav-tab ${activeTab === 'stamp' ? 'ui-nav-tab--active' : ''} relative z-10 flex items-center gap-1.5 px-3 h-full rounded-[7px] text-xs font-medium transition-colors duration-300 ${
+                  activeTab === 'stamp'
+                    ? 'text-[color:var(--control-active-text)]'
+                    : 'text-[color:var(--control-text)] hover:text-[color:var(--control-text-hover)]'
+                }`}
+              >
+                印章生成
+              </button>
+            )}
           </div>
         </div>
         
@@ -751,7 +795,10 @@ export default function Home() {
           >
             {/* 对话框头部 */}
             <div className="settings-modal-header flex items-center justify-between p-4 border-b border-[color:var(--border)]">
-              <h2 className="settings-modal-title text-lg font-semibold ui-text">软件设置</h2>
+              <div className="flex items-center gap-2">
+                <h2 className="settings-modal-title text-lg font-semibold ui-text">软件设置</h2>
+                <span className="text-xs ui-text-dim">{appVersion ? `v${appVersion}` : '读取中...'}</span>
+              </div>
               <button 
                 onClick={() => setShowSettings(false)}
                 className="settings-modal-close-btn p-1 hover:[background-color:var(--panel-hover)] rounded transition"
@@ -985,6 +1032,30 @@ export default function Home() {
                     className="w-full px-3 py-2 ui-input border rounded-lg text-sm"
                   />
                   <p className="settings-modal-help text-xs ui-text-dim mt-1">多媒体模块会将图片生成请求发送到该 ComfyUI 服务</p>
+
+                  <div className="mt-4 flex items-center justify-between rounded-lg border border-[color:var(--border)] px-3 py-3">
+                    <div>
+                      <div className="text-sm font-medium ui-text">显示印章生成模块</div>
+                      <p className="settings-modal-help text-xs ui-text-dim mt-1">
+                        关闭后将隐藏顶部菜单栏中的“印章生成”入口
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={isStampGeneratorEnabled}
+                      onClick={() => setSettings({ ...settings, showStampGenerator: !isStampGeneratorEnabled })}
+                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                        isStampGeneratorEnabled ? 'bg-[color:var(--accent)]' : 'bg-[color:var(--panel-hover)]'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform ${
+                          isStampGeneratorEnabled ? 'translate-x-5' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
               )}
               
@@ -1134,7 +1205,13 @@ export default function Home() {
           </div>
         )}
 
-        {(hasHydrated || activeTab === 'stamp') && (
+        {(hasHydrated || activeTab === 'dataReport') && (
+          <div className={`ui-tab-panel ui-tab-panel--data-report ${activeTab === 'dataReport' ? 'ui-tab-panel--active w-full h-full' : 'hidden'}`}>
+            <DataReportStudio API_BASE={API_BASE} onStatusUpdate={handleStatusUpdate} />
+          </div>
+        )}
+
+        {isStampGeneratorEnabled && (hasHydrated || activeTab === 'stamp') && (
           <div className={`ui-tab-panel ui-tab-panel--stamp ${activeTab === 'stamp' ? 'ui-tab-panel--active w-full h-full' : 'hidden'}`}>
             <StampGenerator onStatusUpdate={handleStatusUpdate} collapsed={collapsed} />
           </div>

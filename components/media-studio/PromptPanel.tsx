@@ -752,7 +752,7 @@ export default function PromptPanel({
               onWidthChange(parsed);
               setWidthInput(String(parsed));
             }}
-            className="media-dimension-input ui-input w-full px-3 py-2.5 rounded-lg [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+            className="media-dimension-input ui-input w-full px-3 py-2.5 rounded-lg border border-[color:var(--border)] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
           />
         </div>
         <div className="media-dimension-field">
@@ -789,7 +789,7 @@ export default function PromptPanel({
               onHeightChange(parsed);
               setHeightInput(String(parsed));
             }}
-            className="media-dimension-input ui-input w-full px-3 py-2.5 rounded-lg [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+            className="media-dimension-input ui-input w-full px-3 py-2.5 rounded-lg border border-[color:var(--border)] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
           />
         </div>
       </div>

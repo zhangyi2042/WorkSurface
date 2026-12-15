@@ -34,6 +34,10 @@ debug*.md
 debug*.docx
 *.log
 *.tsbuildinfo
+resp*.json
+backend/debug_dumps/
+.pytest_cache/
+.screenshots/
 
 # Memory and agents
 memory/
